@@ -1,0 +1,79 @@
+name: Windows SSH preview
+
+on:
+  push:
+    branches: [build/windows-ssh-preview]
+
+permissions:
+  contents: read
+
+jobs:
+  windows-x64:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+          run_install: false
+      - name: Build web UI
+        run: |
+          pnpm --dir apps/web install --frozen-lockfile
+          pnpm --dir apps/web build
+      - name: Build isolated unsigned NSIS preview
+        working-directory: apps/desktop
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $config = Join-Path $env:RUNNER_TEMP 'verre-ssh-preview.json'
+          @{
+            productName = 'Verre SSH Preview'
+            identifier = 'io.github.hardworkdad.verre.sshpreview'
+            bundle = @{
+              createUpdaterArtifacts = $false
+              windows = @{ nsis = @{ installMode = 'currentUser' } }
+            }
+          } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $config
+          pnpm dlx @tauri-apps/cli@2.12.6 build --bundles nsis --config $config
+          if ($LASTEXITCODE -ne 0) { throw 'Tauri build failed' }
+      - name: Verify installer and create SHA-256 manifest
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = @(Get-ChildItem -LiteralPath 'target/release/bundle/nsis' -Filter '*.exe' -File)
+          if ($files.Count -ne 1) { throw 'Expected exactly one NSIS installer' }
+          $installDir = Join-Path $env:RUNNER_TEMP 'verre-ssh-preview-smoke'
+          try {
+            $install = Start-Process -FilePath $files[0].FullName -ArgumentList "/S", "/NS", "/D=$installDir" -Wait -PassThru
+            $app = Join-Path $installDir 'verre-desktop.exe'
+            $uninstaller = Join-Path $installDir 'uninstall.exe'
+            if ($install.ExitCode -ne 0 -or !(Test-Path -LiteralPath $app -PathType Leaf) -or !(Test-Path -LiteralPath $uninstaller -PathType Leaf)) {
+              throw 'Windows preview installation failed'
+            }
+          } finally {
+            if ($uninstaller -and (Test-Path -LiteralPath $uninstaller)) {
+              $uninstall = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
+              if ($uninstall.ExitCode -ne 0 -or (Test-Path -LiteralPath $app)) { throw 'Windows preview uninstall failed' }
+            }
+          }
+          New-Item -ItemType Directory -Path 'dist-preview' | Out-Null
+          $name = 'Verre-SSH-Preview-2c9c61f-Windows-x64-setup.exe'
+          $output = Join-Path 'dist-preview' $name
+          Copy-Item -LiteralPath $files[0].FullName -Destination $output
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $output).Hash.ToLowerInvariant()
+          "$hash  $name" | Set-Content -Encoding ascii -LiteralPath 'dist-preview/SHA256SUMS.txt'
+          "Verre source: 2c9c61fdada969db3fef567deff43c6a06b28d03" | Set-Content -Encoding ascii -LiteralPath 'dist-preview/BUILD.txt'
+      - name: Upload Windows preview artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: verre-ssh-preview-windows-x64
+          path: dist-preview/
+          if-no-files-found: error
+          retention-days: 14
