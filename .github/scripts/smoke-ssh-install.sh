@@ -12,7 +12,7 @@ for name in id uname systemctl loginctl systemd-run; do
 done
 printf '%s\n' 'printf "1001\n"' >> "$root/bin/id"
 printf '%s\n' 'printf "Linux\n"' >> "$root/bin/uname"
-printf '%s\n' 'test "$*" = "--user show-environment"' >> "$root/bin/systemctl"
+printf '%s\n' 'test "${TEST_MANAGER:-yes}" = yes && test "$*" = "--user show-environment"' >> "$root/bin/systemctl"
 printf '%s\n' 'printf "%s\n" "${TEST_LINGER:-yes}"' >> "$root/bin/loginctl"
 cat >> "$root/bin/systemd-run" <<'SH'
 printf '%s\n' "$@" >> "$INSTALL_CALLS"
@@ -30,7 +30,8 @@ attempt() {
 }
 
 # A setup unable to survive logout makes no writes and starts nothing.
-TEST_LINGER=no attempt 25 "$sum" "$size"
+TEST_MANAGER=no attempt 25 "$sum" "$size"
+TEST_LINGER=no attempt 29 "$sum" "$size"
 [[ ! -e "$base" && ! -e "$INSTALL_CALLS" ]]
 # A corrupt transfer is never executed or published.
 attempt 27 "$(printf '%064d' 0)" "$size"

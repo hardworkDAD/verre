@@ -8,7 +8,7 @@ size=$3
 [ "$(uname -s)" = Linux ] || exit 24
 [ -n "${HOME:-}" ] && [ -d "$HOME" ] || exit 23
 systemctl --user show-environment >/dev/null 2>&1 || exit 25
-[ "$(loginctl show-user "$(id -u)" -p Linger --value 2>/dev/null)" = yes ] || exit 25
+[ "$(loginctl show-user "$(id -u)" -p Linger --value 2>/dev/null)" = yes ] || exit 29
 if command -v verre >/dev/null 2>&1 || systemctl --user is-active --quiet verre-desktop-managed.service; then
     exit 26
 fi
