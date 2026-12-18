@@ -312,6 +312,8 @@ export const fr: Record<MessageKey, string> = {
   "settings.sshDestination": "Hôte ou alias SSH",
   "settings.sshVerrePort": "Port Verre distant",
   "settings.sshToken": "Jeton d’accès Verre",
+  "settings.sshConfigAliases": "Choisir depuis la configuration SSH",
+  "settings.sshConfigUnavailable": "Impossible de lire la configuration SSH locale. Saisissez l’hôte manuellement.",
   "settings.sshHostInvalid": "Saisissez un hôte ou un alias SSH et un port compris entre 1 et 65535.",
   "settings.sshSelectHost": "Sélectionner",
   "settings.connectHost": "Connexion",

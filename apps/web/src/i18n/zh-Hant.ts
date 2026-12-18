@@ -312,6 +312,8 @@ export const zhHant: Record<MessageKey, string> = {
   "settings.sshDestination": "SSH 主機或別名",
   "settings.sshVerrePort": "遠端 Verre 連接埠",
   "settings.sshToken": "Verre 存取權杖",
+  "settings.sshConfigAliases": "從本機 SSH 設定選擇",
+  "settings.sshConfigUnavailable": "無法讀取本機 SSH 設定，請手動輸入主機。",
   "settings.sshHostInvalid": "請輸入主機或 SSH 別名，以及 1 到 65535 之間的連接埠。",
   "settings.sshSelectHost": "選擇",
   "settings.connectHost": "連線",

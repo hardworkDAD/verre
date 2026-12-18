@@ -312,6 +312,8 @@ export const de: Record<MessageKey, string> = {
   "settings.sshDestination": "SSH-Host oder Alias",
   "settings.sshVerrePort": "Verre-Port auf dem Host",
   "settings.sshToken": "Verre-Zugriffstoken",
+  "settings.sshConfigAliases": "Aus SSH-Konfiguration wählen",
+  "settings.sshConfigUnavailable": "Die lokale SSH-Konfiguration konnte nicht gelesen werden. Gib den Host manuell ein.",
   "settings.sshHostInvalid": "Gib einen Host oder SSH-Alias und einen Port zwischen 1 und 65535 ein.",
   "settings.sshSelectHost": "Auswählen",
   "settings.connectHost": "Verbinden",

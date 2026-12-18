@@ -310,6 +310,8 @@ export const en = {
   "settings.sshDestination": "SSH host or alias",
   "settings.sshVerrePort": "Remote Verre port",
   "settings.sshToken": "Verre access token",
+  "settings.sshConfigAliases": "Choose from SSH config",
+  "settings.sshConfigUnavailable": "Could not read your local SSH config. Enter a host manually.",
   "settings.sshHostInvalid": "Enter a host or SSH alias and a port between 1 and 65535.",
   "settings.sshSelectHost": "Select",
   "settings.connectHost": "Connect",

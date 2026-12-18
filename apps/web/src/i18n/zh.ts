@@ -312,6 +312,8 @@ export const zh: Record<MessageKey, string> = {
   "settings.sshDestination": "SSH 主机或别名",
   "settings.sshVerrePort": "远端 Verre 端口",
   "settings.sshToken": "Verre 访问令牌",
+  "settings.sshConfigAliases": "从本机 SSH 配置选择",
+  "settings.sshConfigUnavailable": "无法读取本机 SSH 配置，请手动输入主机。",
   "settings.sshHostInvalid": "请输入主机或 SSH 别名，以及 1 到 65535 之间的端口。",
   "settings.sshSelectHost": "选择",
   "settings.connectHost": "连接",

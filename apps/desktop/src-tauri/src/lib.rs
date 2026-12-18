@@ -3,6 +3,7 @@ mod core;
 mod files;
 mod fonts;
 mod ssh;
+mod ssh_config;
 mod updater;
 
 use std::error::Error;
@@ -101,6 +102,7 @@ pub fn run() -> Result<()> {
             files::save_download,
             files::open_host,
             files::open_ssh_host,
+            ssh_config::list_ssh_aliases,
             files::desktop_recovery,
             list_font_families,
             launch_at_login,

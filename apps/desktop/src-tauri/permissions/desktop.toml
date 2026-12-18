@@ -1,4 +1,4 @@
 [[permission]]
 identifier = "allow-desktop-actions"
 description = "Save a user-selected download or open a separate remote host window."
-commands.allow = ["save_download", "open_host", "open_ssh_host", "desktop_recovery"]
+commands.allow = ["save_download", "open_host", "open_ssh_host", "list_ssh_aliases", "desktop_recovery"]

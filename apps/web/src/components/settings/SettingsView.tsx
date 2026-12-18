@@ -1270,16 +1270,32 @@ function HostConnection() {
 function SshHostConnection() {
   const t = useT();
   const [recent, setRecent] = useState(loadSshHosts);
+  const [aliases, setAliases] = useState<string[] | null>([]);
   const [destination, setDestination] = useState("");
   const [port, setPort] = useState("47600");
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
   const tokenInput = useRef<HTMLInputElement>(null);
 
-  const select = (host: SshHost) => {
-    setDestination(host.destination);
-    setPort(String(host.verrePort));
+  useEffect(() => {
+    let active = true;
+    void window.__TAURI_INTERNALS__!.invoke!("list_ssh_aliases")
+      .then((value) => {
+        if (active) setAliases(value as string[]);
+      })
+      .catch(() => {
+        if (active) setAliases(null);
+      });
+    return () => { active = false; };
+  }, []);
+
+  const changeDestination = (value: string) => {
+    setDestination(value);
     setToken("");
+  };
+  const select = (host: SshHost) => {
+    changeDestination(host.destination);
+    setPort(String(host.verrePort));
     tokenInput.current?.focus();
   };
   const connect = async () => {
@@ -1313,6 +1329,25 @@ function SshHostConnection() {
           }}
         >
           <p className="text-xs text-muted-foreground">{t("settings.sshHostHint")}</p>
+          {aliases?.length ? (
+            <Menu>
+              <MenuTrigger disabled={busy} render={<Button type="button" size="sm" variant="outline" className="w-fit max-w-full" />}>
+                <span className="truncate">{t("settings.sshConfigAliases")}</span>
+                <ChevronDownIcon className="size-3.5 shrink-0 opacity-70" />
+              </MenuTrigger>
+              <MenuPopup align="start" className="max-h-60 w-56 max-w-[calc(100vw-2rem)] overflow-y-auto">
+                <MenuRadioGroup value={destination} onValueChange={changeDestination}>
+                  {aliases.map((alias) => (
+                    <MenuRadioItem key={alias} value={alias}>
+                      <span className="truncate font-mono text-xs">{alias}</span>
+                    </MenuRadioItem>
+                  ))}
+                </MenuRadioGroup>
+              </MenuPopup>
+            </Menu>
+          ) : aliases === null ? (
+            <p className="text-xs text-muted-foreground" role="status">{t("settings.sshConfigUnavailable")}</p>
+          ) : null}
           <div className="grid grid-cols-[minmax(0,1fr)_7rem] gap-2">
             <Input
               aria-label={t("settings.sshDestination")}
@@ -1323,10 +1358,7 @@ function SshHostConnection() {
               maxLength={253}
               disabled={busy}
               value={destination}
-              onChange={(event) => {
-                setDestination(event.target.value);
-                setToken("");
-              }}
+              onChange={(event) => changeDestination(event.target.value)}
             />
             <Input
               aria-label={t("settings.sshVerrePort")}
@@ -1386,7 +1418,7 @@ function SshHostConnection() {
 function RemoteSection() {
   const t = useT();
   const remote = useStore((s) => s.remote);
-  const remoteClient = useStore((s) => s.app?.remoteClient ?? false);
+  const remoteClient = useStore((s) => s.app?.remoteClient);
   const [pairing, setPairing] = useState<Pairing | null>(null);
   const [showManagePairing, setShowManagePairing] = useState(false);
   const [externalUrl, setExternalUrl] = useState("");
@@ -1684,7 +1716,7 @@ function RemoteSection() {
           ))}
         </Group>
       </div>
-      {!remoteClient && canOpenRemoteHost() ? <>
+      {remoteClient === false && canOpenRemoteHost() ? <>
         <HostConnection />
         <SshHostConnection />
       </> : null}

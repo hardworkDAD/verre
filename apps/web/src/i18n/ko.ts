@@ -312,6 +312,8 @@ export const ko: Record<MessageKey, string> = {
   "settings.sshDestination": "SSH 호스트 또는 별칭",
   "settings.sshVerrePort": "원격 Verre 포트",
   "settings.sshToken": "Verre 액세스 토큰",
+  "settings.sshConfigAliases": "SSH 설정에서 선택",
+  "settings.sshConfigUnavailable": "로컬 SSH 설정을 읽을 수 없습니다. 호스트를 직접 입력하세요.",
   "settings.sshHostInvalid": "호스트 또는 SSH 별칭과 1에서 65535 사이의 포트를 입력하세요.",
   "settings.sshSelectHost": "선택",
   "settings.connectHost": "연결",

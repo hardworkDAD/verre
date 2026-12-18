@@ -312,6 +312,8 @@ export const ja: Record<MessageKey, string> = {
   "settings.sshDestination": "SSH ホストまたはエイリアス",
   "settings.sshVerrePort": "リモートの Verre ポート",
   "settings.sshToken": "Verre アクセストークン",
+  "settings.sshConfigAliases": "SSH 設定から選ぶ",
+  "settings.sshConfigUnavailable": "ローカルの SSH 設定を読み取れません。ホストを手入力してください。",
   "settings.sshHostInvalid": "ホストまたは SSH エイリアスと、1〜65535 のポートを入力してください。",
   "settings.sshSelectHost": "選択",
   "settings.connectHost": "接続",

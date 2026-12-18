@@ -17,6 +17,15 @@ pub(crate) struct Target {
     ssh: PathBuf,
 }
 
+pub(super) fn valid_destination_part(part: &str) -> bool {
+    part.as_bytes()
+        .first()
+        .is_some_and(u8::is_ascii_alphanumeric)
+        && part
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+}
+
 impl Target {
     pub(crate) fn new(destination: String, verre_port: u16) -> Result<Self, String> {
         let (user, host) = destination
@@ -24,15 +33,10 @@ impl Target {
             .map_or((None, destination.as_str()), |(user, host)| {
                 (Some(user), host)
             });
-        let valid = |part: &str| {
-            part.as_bytes()
-                .first()
-                .is_some_and(u8::is_ascii_alphanumeric)
-                && part
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
-        };
-        if destination.len() > 253 || !valid(host) || user.is_some_and(|user| !valid(user)) {
+        if destination.len() > 253
+            || !valid_destination_part(host)
+            || user.is_some_and(|user| !valid_destination_part(user))
+        {
             return Err("Enter an SSH host, user@host, or an alias from your SSH config".into());
         }
         if verre_port == 0 {
