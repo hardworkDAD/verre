@@ -113,22 +113,89 @@ pub async fn open_host(window: WebviewWindow, address: String) -> Result<(), Str
     {
         return Err("Enter an HTTPS origin without a path or credentials".into());
     }
-    let origin = url.origin();
-    let label = format!(
-        "host-{}",
-        origin
-            .ascii_serialization()
-            .bytes()
-            .map(|b| format!("{b:02x}"))
-            .collect::<String>()
-    );
-    let app = window.app_handle().clone();
+    let origin = url.origin().ascii_serialization();
+    let label = host_window_label("host", &origin);
+    open_host_window(window.app_handle(), &label, &origin, url)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn open_ssh_host(
+    window: WebviewWindow,
+    destination: String,
+    verre_port: u16,
+    token: String,
+) -> Result<(), String> {
+    require_local_window(&window)?;
+    let destination = destination.trim().to_owned();
+    let target = super::ssh::Target::new(destination.clone(), verre_port)?;
+    let host = format!("{destination}:{verre_port}");
+    let label = host_window_label("ssh-host", &host);
+    let app = window.app_handle();
     if let Some(existing) = app.get_webview_window(&label) {
-        let _ = existing.unminimize();
-        return existing.set_focus().map_err(|e| e.to_string());
+        return focus_host(&existing);
     }
-    let builder = WebviewWindowBuilder::new(&app, label, WebviewUrl::External(url))
-        .title(format!("Verre · {}", origin.ascii_serialization()))
+    let token = token.trim();
+    if token.len() != 64 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("Paste the local token from the remote Verre server's startup link".into());
+    }
+    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .map_err(|error| format!("Could not bind a local SSH tunnel: {error}"))?;
+    let address = listener.local_addr().map_err(|error| error.to_string())?;
+    target.check(address).await?;
+    if let Some(existing) = app.get_webview_window(&label) {
+        return focus_host(&existing);
+    }
+    let url = Url::parse(&format!("http://{address}/#token={token}"))
+        .map_err(|_| "Could not open the SSH host window".to_owned())?;
+    let task = TunnelTask(tokio::spawn(super::ssh::serve(listener, target)).abort_handle());
+    let remote = open_host_window(app, &label, &format!("SSH · {host}"), url)?;
+    remote.on_window_event(move |event| {
+        if matches!(event, tauri::WindowEvent::Destroyed) {
+            task.stop();
+        }
+    });
+    Ok(())
+}
+
+struct TunnelTask(tokio::task::AbortHandle);
+
+impl TunnelTask {
+    fn stop(&self) {
+        self.0.abort();
+    }
+}
+
+impl Drop for TunnelTask {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn host_window_label(prefix: &str, address: &str) -> String {
+    let encoded: String = address.bytes().map(|byte| format!("{byte:02x}")).collect();
+    format!("{prefix}-{encoded}")
+}
+
+fn focus_host(window: &WebviewWindow) -> Result<(), String> {
+    let _ = window.unminimize();
+    window.set_focus().map_err(|error| error.to_string())
+}
+
+fn open_host_window(
+    app: &AppHandle,
+    label: &str,
+    title: &str,
+    url: Url,
+) -> Result<WebviewWindow, String> {
+    if let Some(existing) = app.get_webview_window(label) {
+        focus_host(&existing)?;
+        return Ok(existing);
+    }
+    let origin = url.origin();
+    let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::External(url))
+        .title(format!("Verre · {title}"))
         .inner_size(1100.0, 780.0)
         .min_inner_size(480.0, 520.0)
         .center();
@@ -139,7 +206,7 @@ pub async fn open_host(window: WebviewWindow, address: String) -> Result<(), Str
         let tag = app
             .try_state::<super::InstanceTag>()
             .and_then(|state| state.0.clone());
-        if let Some(data) = super::webview_data_dir(&app, tag.as_deref()) {
+        if let Some(data) = super::webview_data_dir(app, tag.as_deref()) {
             builder.data_directory(data)
         } else {
             builder
@@ -167,6 +234,5 @@ pub async fn open_host(window: WebviewWindow, address: String) -> Result<(), Str
             }
         })
         .build()
-        .map_err(|e| e.to_string())?;
-    Ok(())
+        .map_err(|e| e.to_string())
 }

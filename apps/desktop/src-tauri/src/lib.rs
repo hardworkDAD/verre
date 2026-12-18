@@ -2,6 +2,7 @@ mod autostart;
 mod core;
 mod files;
 mod fonts;
+mod ssh;
 mod updater;
 
 use std::error::Error;
@@ -99,6 +100,7 @@ pub fn run() -> Result<()> {
         .invoke_handler(tauri::generate_handler![
             files::save_download,
             files::open_host,
+            files::open_ssh_host,
             files::desktop_recovery,
             list_font_families,
             launch_at_login,

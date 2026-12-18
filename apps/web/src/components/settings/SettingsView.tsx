@@ -68,6 +68,7 @@ import {
   resolvedNotificationSettings,
   unlockNotificationAudio,
 } from "~/lib/notifications";
+import { loadSshHosts, normalizeSshHost, saveSshHosts, sshHostKey, type SshHost } from "~/lib/sshHosts";
 import { cn, copyText, isMac } from "~/lib/utils";
 import {
   type BypassMemoryScope,
@@ -1266,6 +1267,122 @@ function HostConnection() {
   );
 }
 
+function SshHostConnection() {
+  const t = useT();
+  const [recent, setRecent] = useState(loadSshHosts);
+  const [destination, setDestination] = useState("");
+  const [port, setPort] = useState("47600");
+  const [token, setToken] = useState("");
+  const [busy, setBusy] = useState(false);
+  const tokenInput = useRef<HTMLInputElement>(null);
+
+  const select = (host: SshHost) => {
+    setDestination(host.destination);
+    setPort(String(host.verrePort));
+    setToken("");
+    tokenInput.current?.focus();
+  };
+  const connect = async () => {
+    if (busy) return;
+    const host = normalizeSshHost(destination, Number(port));
+    if (!host) {
+      toast.error(t("settings.sshHostInvalid"));
+      return;
+    }
+    setBusy(true);
+    try {
+      await window.__TAURI_INTERNALS__!.invoke!("open_ssh_host", { ...host, token: token.trim() });
+      setRecent(saveSshHosts([host, ...recent]));
+      setToken("");
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div>
+      <SectionTitle title={t("settings.sshHost")} />
+      <Group>
+        <form
+          className="grid gap-3 px-4 py-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void connect();
+          }}
+        >
+          <p className="text-xs text-muted-foreground">{t("settings.sshHostHint")}</p>
+          <div className="grid grid-cols-[minmax(0,1fr)_7rem] gap-2">
+            <Input
+              aria-label={t("settings.sshDestination")}
+              placeholder="user@host"
+              autoCapitalize="none"
+              autoComplete="off"
+              spellCheck={false}
+              maxLength={253}
+              disabled={busy}
+              value={destination}
+              onChange={(event) => {
+                setDestination(event.target.value);
+                setToken("");
+              }}
+            />
+            <Input
+              aria-label={t("settings.sshVerrePort")}
+              placeholder="47600"
+              type="number"
+              min={1}
+              max={65535}
+              step={1}
+              disabled={busy}
+              value={port}
+              onChange={(event) => {
+                setPort(event.target.value);
+                setToken("");
+              }}
+            />
+          </div>
+          <div className="flex items-center gap-2">
+            <Input
+              ref={tokenInput}
+              className="min-w-0 flex-1"
+              type="password"
+              aria-label={t("settings.sshToken")}
+              placeholder={t("settings.sshToken")}
+              autoComplete="off"
+              spellCheck={false}
+              maxLength={64}
+              disabled={busy}
+              value={token}
+              onChange={(event) => setToken(event.target.value)}
+            />
+            <Button type="submit" size="sm" variant="outline" disabled={!destination.trim() || !port || busy}>
+              {t("settings.connectHost")}
+            </Button>
+          </div>
+        </form>
+        {recent.map((host) => (
+          <Row key={sshHostKey(host)} label={<span className="break-all font-mono text-xs">{sshHostKey(host)}</span>}>
+            <Button size="xs" variant="outline" disabled={busy} onClick={() => select(host)}>
+              {t("settings.sshSelectHost")}
+            </Button>
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label={t("composer.removeAttachment")}
+              disabled={busy}
+              onClick={() => setRecent(saveSshHosts(recent.filter((entry) => sshHostKey(entry) !== sshHostKey(host))))}
+            >
+              <XIcon className="size-3.5" />
+            </Button>
+          </Row>
+        ))}
+      </Group>
+    </div>
+  );
+}
+
 function RemoteSection() {
   const t = useT();
   const remote = useStore((s) => s.remote);
@@ -1567,7 +1684,10 @@ function RemoteSection() {
           ))}
         </Group>
       </div>
-      {!remoteClient && canOpenRemoteHost() ? <HostConnection /> : null}
+      {!remoteClient && canOpenRemoteHost() ? <>
+        <HostConnection />
+        <SshHostConnection />
+      </> : null}
     </section>
   );
 }

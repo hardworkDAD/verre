@@ -65,6 +65,16 @@ In **Settings → Remote access → Connect to another Verre host**, enter the t
 
 For regular chat, use **Pair a device**. To allow more access, on the host expand **Host management** under pairing and deliberately generate a management code. Give it only to a trusted device. It can browse host directories, add projects, enable or disable agents and change idle time and notifications. Adding a project makes it available to **all** paired devices. Management requires HTTPS. Existing pairings keep their original permissions. To change permissions, revoke the pairing and pair again with a new code.
 
+## Connect from the desktop over SSH
+
+1. Run `verre serve --port 47600` on the remote machine. Keep it running independently of the SSH login, for example as a systemd service. A user service configured to stop at logout will not keep work running. For a systemd user service that should survive the last logout, enable lingering if your host's policy allows it.
+2. Set up and verify your remote host with the system OpenSSH client once. Verre uses existing OpenSSH configuration and non-interactive authentication (such as an SSH agent or an already usable key). It requires a trusted host key and never accepts an unknown or changed key. Configure a nonstandard SSH port, jump host, or IPv6 destination using an alias in your SSH config.
+3. In the local desktop app, go to **Settings → Remote access → Connect over SSH**. Enter an SSH host or alias (for example, `alice@build`), the remote **Verre** port (not the SSH port), and the token after `#token=` in the server's startup link. Treat the token as a password. Recent host entries remember only the SSH destination and Verre port, not the token.
+
+Verre opens a separate desktop window using the same conversation UI as the host. The desktop accepts connections only on a temporary local loopback listener; OpenSSH forwards each stream to the Verre port on remote loopback. The remote window does not get the local desktop's privileged commands. No public port, HTTPS pairing, or external browser is required for this connection.
+
+If the network drops while the window is open, Verre reconnects to the same local listener, which opens a fresh SSH stream. The chat resyncs with the remote core; it does not automatically resend an unconfirmed prompt. Closing the window closes its local tunnel only. To return after closing the app, select the saved host, re-enter its token, and select the original conversation. Stopping or rebooting the remote host is different: ongoing work is not guaranteed to survive a remote service restart.
+
 ## Managing a headless host
 
 A browser on the host's own loopback address counts as the computer running Verre, so an SSH tunnel to the port given to `verre serve --port` gives a laptop the host-only actions as well:
