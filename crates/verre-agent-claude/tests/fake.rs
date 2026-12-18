@@ -423,6 +423,29 @@ async fn test() {
         .await
         .unwrap();
     assert!(agent.has_native_name(session.native_id()).await.unwrap());
+    session
+        .send(vec![text("start background work")])
+        .await
+        .unwrap();
+    let mut saw_background = false;
+    loop {
+        match next(&mut receiver).await {
+            SessionEvent::BackgroundTasks(true) => saw_background = true,
+            SessionEvent::Status(ThreadStatus::Idle) if saw_background => break,
+            _ => {}
+        }
+    }
+    assert!(session.background_processes() > 0);
+    // An old foreground Stop must not become a broad native interrupt after the turn ends.
+    let sent = session.wire_log().snapshot().len();
+    session.interrupt().await.unwrap();
+    assert_eq!(session.wire_log().snapshot().len(), sent);
+    session.stop_background_tasks().await.unwrap();
+    assert_eq!(
+        next(&mut receiver).await,
+        SessionEvent::BackgroundTasks(false)
+    );
+    assert_eq!(session.background_processes(), 0);
     session.detach().await;
     assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 0);
 
@@ -728,6 +751,13 @@ fn fake(args: &[String]) {
                         json!({})
                     }
                     "interrupt" => json!({}),
+                    "stop_task" => {
+                        assert_eq!(
+                            req,
+                            &json!({"subtype":"stop_task","task_id":"background-one"})
+                        );
+                        json!({})
+                    }
                     "rename_session" => {
                         assert_eq!(req["source"], "host");
                         let title = req["title"].as_str().unwrap().to_owned();
@@ -790,6 +820,9 @@ fn fake(args: &[String]) {
                 emit(
                     json!({"type":"control_response","response":{"subtype":"success","request_id":row["request_id"],"response":response}}),
                 );
+                if req["subtype"] == "stop_task" {
+                    emit(json!({"type":"system","subtype":"background_tasks_changed","tasks":[]}));
+                }
                 if req["subtype"] == "interrupt" {
                     emit(
                         json!({"type":"user","uuid":"stop-marker","parent_tool_use_id":null,
@@ -804,6 +837,14 @@ fn fake(args: &[String]) {
                         }
                     }));
                 }
+            }
+            "user" if row["message"]["content"][0]["text"] == "start background work" => {
+                emit(
+                    json!({"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"background-one"}]}),
+                );
+                emit(
+                    json!({"type":"result","uuid":"background-ack","subtype":"success","duration_ms":50}),
+                );
             }
             "user" if first => {
                 first = false;

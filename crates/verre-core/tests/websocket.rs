@@ -1051,6 +1051,51 @@ async fn exercise(path: &Path, cwd: &Path, fake_bin: &Path, marker_port: u16) {
             break;
         }
     }
+    second
+        .call(
+            "threads.sideQuestion",
+            json!({
+                "threadId": id, "question": "fixture: report background tasks"
+            }),
+        )
+        .await;
+    first
+        .until_event(id, |event| event["thread"]["hasBackgroundTasks"] == true)
+        .await;
+    let mut saturated = Client::connect(addr, &session, &origin).await;
+    saturated.call("app.hello", hello()).await;
+    let open = saturated
+        .call("threads.open", json!({ "threadId": id }))
+        .await;
+    assert_eq!(open["thread"]["status"], "idle");
+    assert_eq!(open["thread"]["hasBackgroundTasks"], true);
+    for _ in 0..32 {
+        saturated
+            .send_request(
+                "threads.sideQuestion",
+                json!({
+                    "threadId": id, "question": "fixture: hold request slot"
+                }),
+            )
+            .await;
+    }
+    assert_eq!(
+        saturated.request("agents.list", json!({})).await["error"]["code"],
+        "busy"
+    );
+    saturated.call("app.ping", json!({})).await;
+    saturated
+        .call(
+            "threads.interrupt",
+            json!({ "threadId": id, "backgroundOnly": true }),
+        )
+        .await;
+    first
+        .until_event(id, |event| {
+            event["type"] == "summary" && event["thread"]["hasBackgroundTasks"].is_null()
+        })
+        .await;
+    drop(saturated);
     first
         .call(
             "threads.setOption",

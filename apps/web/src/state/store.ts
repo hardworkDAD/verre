@@ -1873,8 +1873,9 @@ export const actions = {
     return thread;
   },
 
-  async interrupt(threadId: string) {
-    await client().request("threads.interrupt", { threadId }).catch((error) => toast.error(errorMessage(error)));
+  async interrupt(threadId: string, backgroundOnly = false) {
+    const params = backgroundOnly ? { threadId, backgroundOnly } : { threadId };
+    await client().request("threads.interrupt", params).catch((error) => toast.error(errorMessage(error)));
   },
 
   async respond(threadId: string, requestId: string, resolution: RequestResolution) {

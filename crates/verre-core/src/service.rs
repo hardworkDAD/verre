@@ -2270,6 +2270,7 @@ pub(crate) fn summary(agent_id: &str, record: SessionRecord) -> ThreadSummary {
         status: ThreadStatus::Idle,
         unseen_failure_id: None,
         live: false,
+        has_background_tasks: None,
         resumable: record.resumable,
         parent: None,
         child_count: 0,

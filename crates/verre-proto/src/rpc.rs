@@ -417,6 +417,15 @@ pub struct ThreadIdParams {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, optional_fields)]
+pub struct ThreadInterruptParams {
+    pub thread_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_only: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, optional_fields)]
 pub struct ThreadDetachParams {
     pub thread_id: String,
     /// Detach even when processes started during the latest turn are still running.

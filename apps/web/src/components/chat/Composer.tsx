@@ -187,6 +187,8 @@ export interface ComposerProps {
   queue?: QueuedMessage[];
   onCancelQueued?: (queueId: string) => void;
   running?: boolean;
+  backgroundRunning?: boolean;
+  stopPending?: boolean;
   midTurnInput?: boolean;
   imageInput: boolean;
   readOnly?: boolean;
@@ -608,7 +610,8 @@ export function Composer(props: ComposerProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [overflowKey]);
   const iconProbe = primary.find((option) => option.category !== "model") ?? primary[0];
-  const showStop = !!props.running && !!props.onStop;
+  const showStop = !!(props.running || props.backgroundRunning) && !!props.onStop;
+  const stopLabel = props.running ? t("composer.stop") : t("composer.stopBackground");
   const contextUsed = props.usage?.lastTurn?.contextUsed ?? props.usage?.lastTurn?.input ?? null;
   const contextWindow = props.usage?.lastTurn?.contextWindow ?? props.usage?.total?.contextWindow ?? null;
   const showContext = usePrefs((s) => s.composerShowContext);
@@ -977,10 +980,11 @@ export function Composer(props: ComposerProps) {
               <VoiceButton disabled={sending} contextTerms={voiceContextTerms} onTranscript={insertTranscript} />
             ) : null}
             {showStop ? (
-              <Tip label={t("composer.stop")}>
+              <Tip label={stopLabel}>
                 <button
                   type="button"
-                  aria-label={t("composer.stop")}
+                  aria-label={stopLabel}
+                  disabled={props.stopPending}
                   onClick={props.onStop}
                   className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-destructive/90 text-white shadow-xs shadow-destructive/24 inset-shadow-[0_1px_rgb(255_255_255/16%)] transition-colors hover:bg-destructive sm:size-8"
                 >
@@ -988,7 +992,7 @@ export function Composer(props: ComposerProps) {
                 </button>
               </Tip>
             ) : null}
-            {!showStop || hasContent ? (
+            {!showStop || !props.running || hasContent ? (
               <Tip label={props.sendBlocked ?? (props.running ? (props.midTurnInput ? t("composer.steer") : t("composer.queue")) : t("composer.send"))}>
                 <button
                   type="button"

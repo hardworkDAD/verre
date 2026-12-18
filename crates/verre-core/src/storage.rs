@@ -1576,6 +1576,7 @@ mod tests {
                 status: ThreadStatus::Error,
                 unseen_failure_id: None,
                 live: false,
+                has_background_tasks: None,
                 resumable: true,
                 parent: None,
                 child_count: 0,

@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     future::Future,
     io::{self, Write},
     net::{Ipv4Addr, SocketAddr},
@@ -445,6 +445,7 @@ fn is_priority_method(method: &str) -> bool {
         "app.ping"
             | "app.presence"
             | "threads.close"
+            | "threads.interrupt"
             | "prefs.get"
             | "prefs.set"
             | "projects.list"
@@ -578,6 +579,7 @@ async fn ws_writer(
 
 async fn websocket(mut socket: WebSocket, state: Arc<HttpState>, host: RequestHost) {
     const MAX_REQUESTS: usize = 32;
+    const MAX_INTERRUPTS: usize = 2;
     let mut connection = rpc::Connection::default();
     let mut stopping = state.stopping.clone();
     if *stopping.borrow() {
@@ -596,6 +598,7 @@ async fn websocket(mut socket: WebSocket, state: Arc<HttpState>, host: RequestHo
     connection.presence = Some(presence.id());
     connection.remote = client.remote();
     let mut requests = tokio::task::JoinSet::new();
+    let mut interrupts = HashSet::new();
     let mut pending_opens = HashMap::new();
     let invalidated = client.invalidated(&state, state.auth.changes());
     tokio::pin!(invalidated);
@@ -671,7 +674,8 @@ async fn websocket(mut socket: WebSocket, state: Arc<HttpState>, host: RequestHo
                         }
                         subscriptions_changed = request.method == "threads.close";
                         priority = is_priority_method(&request.method);
-                        if self_revoke || matches!(request.method.as_str(), "threads.close" | "prefs.set" | "app.presence") {
+                        let interrupt = request.method == "threads.interrupt";
+                        if self_revoke || matches!(request.method.as_str(), "threads.close" | "prefs.set" | "app.presence" | "app.ping") {
                             if request.method == "threads.close" {
                                 if let Some(id) = thread_id {
                                     pending_opens.remove(&id);
@@ -680,7 +684,9 @@ async fn websocket(mut socket: WebSocket, state: Arc<HttpState>, host: RequestHo
                             let response = rpc::dispatch(&state, &client, &mut connection, request).await;
                             self_revoked = self_revoke && response.error.is_none();
                             serde_json::to_string(&response)
-                        } else if requests.len() >= MAX_REQUESTS {
+                        } else if (interrupt && interrupts.len() >= MAX_INTERRUPTS)
+                            || (!interrupt && requests.len() - interrupts.len() >= MAX_REQUESTS)
+                        {
                             priority = true;
                             serde_json::to_string(&json!({
                                 "id": request.id,
@@ -696,12 +702,15 @@ async fn websocket(mut socket: WebSocket, state: Arc<HttpState>, host: RequestHo
                             };
                             let state = state.clone();
                             let client = client.clone();
-                            requests.spawn(async move {
+                            let task = requests.spawn(async move {
                                 let mut request_connection = rpc::Connection::default();
                                 request_connection.hello = true;
                                 let response = rpc::dispatch(&state, &client, &mut request_connection, request).await;
                                 (response, request_connection, opened, priority)
                             });
+                            if interrupt {
+                                interrupts.insert(task.id());
+                            }
                             continue;
                         }
                     }
@@ -714,8 +723,15 @@ async fn websocket(mut socket: WebSocket, state: Arc<HttpState>, host: RequestHo
                     _ => continue,
                 }
             }
-            Some(result) = requests.join_next(), if !requests.is_empty() => {
-                let Ok((response, request_connection, opened, req_priority)) = result else { continue };
+            Some(result) = requests.join_next_with_id(), if !requests.is_empty() => {
+                let (id, (response, request_connection, opened, req_priority)) = match result {
+                    Ok(done) => done,
+                    Err(error) => {
+                        interrupts.remove(&error.id());
+                        continue;
+                    }
+                };
+                interrupts.remove(&id);
                 priority = req_priority;
                 if opened.is_none_or(|id| {
                     if pending_opens.get(&id) != Some(&response.id) {

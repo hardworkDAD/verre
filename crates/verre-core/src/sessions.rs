@@ -778,6 +778,7 @@ impl Thread {
         let live = &state.summary;
         if state.session.is_some() || live.status != ThreadStatus::Idle {
             summary.live = live.live;
+            summary.has_background_tasks = live.has_background_tasks;
             summary.status = live.status;
             summary
                 .unseen_failure_id
@@ -1141,6 +1142,11 @@ impl Thread {
                 state.status = status;
                 None
             }
+            SessionEvent::BackgroundTasks(active) => {
+                state.summary.has_background_tasks = active.then_some(true);
+                bump_updated = false;
+                None
+            }
             SessionEvent::ToolOutcome {
                 call_id,
                 status,
@@ -1180,11 +1186,14 @@ impl Thread {
             }
             SessionEvent::AuthRequired => None,
             SessionEvent::Closed { error } => {
-                let was_active =
-                    state.active() || !state.pending.is_empty() || !state.queue.is_empty();
+                let was_active = state.active()
+                    || state.summary.has_background_tasks == Some(true)
+                    || !state.pending.is_empty()
+                    || !state.queue.is_empty();
                 let shutting_down = core.is_shutting_down();
                 closed_session = state.session.take();
                 state.summary.live = false;
+                state.summary.has_background_tasks = None;
                 state.generation += 1;
                 if !state.queue.is_empty() {
                     state.queue.clear();
@@ -1539,8 +1548,15 @@ impl Thread {
         Some(cancelled)
     }
 
-    pub(crate) async fn interrupt(&self) -> Result<()> {
+    pub(crate) async fn interrupt(&self, background_only: bool) -> Result<()> {
         let _operation = self.operations.lock().await;
+        if background_only {
+            let session = self.state.lock().unwrap().session.clone();
+            if let Some(session) = session {
+                session.stop_background_tasks().await?;
+            }
+            return Ok(());
+        }
         let core = self.core();
         let session = {
             let mut state = self.state.lock().unwrap();
@@ -2080,6 +2096,7 @@ impl Thread {
             }
             state.cancel_pending(&core, |_| true);
             state.summary.live = false;
+            state.summary.has_background_tasks = None;
             state.status = ThreadStatus::Idle;
             state.update_status();
             state.changed_without_bump(&core);
@@ -2951,6 +2968,7 @@ fn new_summary(
         status: ThreadStatus::Idle,
         unseen_failure_id: None,
         live: false,
+        has_background_tasks: None,
         resumable: true,
         parent: None,
         child_count: 0,

@@ -306,7 +306,7 @@ export function unwrapShell(command: string) {
   return (quote === '"' || quote === "'") && inner.endsWith(quote) && inner.length > 1 ? inner.slice(1, -1) : inner;
 }
 
-function toolTitle(item: ItemOf<"tool_call">) {
+export function toolTitle(item: ItemOf<"tool_call">) {
   if (item.kind === "execute") {
     const lines = unwrapShell(item.title).split("\n").filter((line) => line.trim());
     return lines.length > 1 ? `${lines[0]} …` : (lines[0] ?? item.title);

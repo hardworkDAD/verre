@@ -344,6 +344,10 @@ pub struct ThreadSummary {
     pub status: ThreadStatus,
     /// A native session is currently attached inside Verre.
     pub live: bool,
+    /// The attached agent reports stoppable background work in this thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub has_background_tasks: Option<bool>,
     /// Sending a message will continue the native session. False means read-only history.
     pub resumable: bool,
     pub parent: Option<ThreadParent>,

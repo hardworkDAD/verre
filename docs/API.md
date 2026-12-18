@@ -19,7 +19,7 @@ Types are defined in `crates/verre-proto` and generated for TypeScript into `app
 
 The web client gives each authentication request 15 seconds, including reading the response body. The local retry action keeps the launch token available across temporary errors. The pairing form keeps the code, device name and proposed session after a timeout. The first successful pairing consumes the code. Repeating the same proposal can recover that device while its session is valid, and a different proposal still needs a valid unused code. The host persists the device ID and a hash of its secret.
 
-After `app.hello`, requests can complete out of order while events continue to arrive. Match responses by `id`. If the server sends `{"event":"app.resync","data":{}}`, reload lists and reopen open threads.
+After `app.hello`, requests can complete out of order while events continue to arrive. A bounded number of interrupt requests can be admitted independently of ordinary requests. Match responses by `id`. If the server sends `{"event":"app.resync","data":{}}`, reload lists and reopen open threads.
 
 Supply a unique `clientMessageId` on `threads.start` and `threads.send`. IDs are scoped to the originating device and, for `threads.send`, to the thread. After a lost response, repeat the request with the original ID and `recoverOnly: true` to check the result. A confirmed start returns the original thread. A confirmed send returns the original acknowledgement. The host retains up to 256 start attempts and 256 accepted sends per retained thread in memory. If a receipt is missing, including after a host restart, recovery returns `delivery_unknown` without creating a session or submitting a message. Check the thread history before sending again. Use a fresh ID for each new message, including repeated text.
 
@@ -53,7 +53,7 @@ Unknown fields must be ignored by both sides. Timestamps are milliseconds since 
 | `threads.fork` | `ThreadForkParams` | `ThreadResult` | Forks an idle native session and subscribes to the new one. The new session reports its own effective options. A checkpoint requires native support. |
 | `threads.send` | `ThreadSendParams` | `Empty` | Resumes the native session if needed. During a running turn: steers when the agent supports it, otherwise queues. |
 | `threads.cancelQueued` | `ThreadQueueCancelParams` | `ThreadQueueCancelResult` | Removes a queued message if it has not already started and returns it in `cancelled`. |
-| `threads.interrupt` | `ThreadIdParams` | `Empty` | |
+| `threads.interrupt` | `ThreadInterruptParams` | `Empty` | Interrupts the foreground turn by default. With `backgroundOnly: true`, stops supported native background tasks in that thread without interrupting a foreground turn or clearing its queued messages. An acknowledgement is not a completion event. |
 | `threads.setOption` | `ThreadSetOptionParams` | `OptionsResult` | Model, mode, thinking level, ... |
 | `threads.respond` | `ThreadRespondParams` | `Empty` | Answers a permission request or question. |
 | `projects.archiveThreads` | `ProjectArchiveParams` | `ProjectArchiveResult` | Archives idle unpinned roots. Optional `threadIds` restricts retries to still eligible threads. Returns only successful IDs for undo and a map of failed IDs to reasons. Native refusals leave those threads visible. |
