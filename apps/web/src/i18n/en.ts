@@ -237,6 +237,7 @@ export const en = {
   "composer.contextShort": "Context",
   "composer.moreOptions": "More options",
   "composer.loadOptions": "Options…",
+  "composer.noLoadedOptions": "This session did not return any options.",
   "composer.modelUnavailable": "The previous model is unavailable. Load options or choose the agent default.",
   "composer.useDefaultModel": "Use default model",
   "composer.resetDefault": "Reset to default",

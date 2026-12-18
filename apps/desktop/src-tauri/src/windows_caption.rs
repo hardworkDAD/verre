@@ -72,15 +72,38 @@ pub(crate) fn apply(window: &WebviewWindow, background: Option<Color>) {
             )
             .is_ok()
             {
-                let _ = DwmSetWindowAttribute(
+                if DwmSetWindowAttribute(
                     HWND(handle.0),
                     DWMWA_TEXT_COLOR,
                     std::ptr::from_ref(&text).cast(),
                     std::mem::size_of::<u32>() as u32,
-                );
+                )
+                .is_ok()
+                {
+                    trace_accepted_color(caption, text);
+                }
             }
         }
     });
+}
+
+/// The color attributes support Set but not Get. Installer smoke checks that Windows accepted
+/// both exact COLORREFs on the installed app's native HWND. Disabled outside explicit CI runs.
+fn trace_accepted_color(caption: u32, text: u32) {
+    use std::io::Write as _;
+    if std::env::var("VERRE_VERIFY_NATIVE_CAPTION").as_deref() != Ok("1") {
+        return;
+    }
+    let Some(home) = std::env::var_os("VERRE_HOME") else {
+        return;
+    };
+    if let Ok(mut trace) = std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(std::path::Path::new(&home).join("windows-caption-check.log"))
+    {
+        let _ = writeln!(trace, "{caption:08x} {text:08x}");
+    }
 }
 
 #[cfg(test)]

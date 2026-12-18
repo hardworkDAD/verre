@@ -239,6 +239,7 @@ export const de: Record<MessageKey, string> = {
   "composer.contextShort": "Kontext",
   "composer.moreOptions": "Weitere Optionen",
   "composer.loadOptions": "Optionen…",
+  "composer.noLoadedOptions": "Diese Sitzung hat keine Optionen zurückgegeben.",
   "composer.modelUnavailable": "Das zuvor gewählte Modell ist nicht verfügbar. Lade die Optionen oder wähle das Standardmodell.",
   "composer.useDefaultModel": "Standardmodell verwenden",
   "composer.resetDefault": "Zurücksetzen",

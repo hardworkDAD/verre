@@ -239,6 +239,7 @@ export const fr: Record<MessageKey, string> = {
   "composer.contextShort": "Contexte",
   "composer.moreOptions": "Plus d’options",
   "composer.loadOptions": "Options…",
+  "composer.noLoadedOptions": "Cette session n’a renvoyé aucune option.",
   "composer.modelUnavailable": "Le modèle précédent est indisponible. Chargez les options ou utilisez le modèle par défaut.",
   "composer.useDefaultModel": "Utiliser le modèle par défaut",
   "composer.resetDefault": "Réinitialiser",

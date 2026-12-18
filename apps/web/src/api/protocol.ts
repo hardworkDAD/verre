@@ -111,6 +111,7 @@ export interface Methods {
   "threads.cancelQueued": [ThreadQueueCancelParams, ThreadQueueCancelResult];
   "threads.fork": [ThreadForkParams, ThreadResult];
   "threads.interrupt": [ThreadIdParams, Empty];
+  "threads.prepareOptions": [ThreadIdParams, OptionsResult];
   "threads.setOption": [ThreadSetOptionParams, OptionsResult];
   "threads.respond": [ThreadRespondParams, Empty];
   "threads.update": [ThreadUpdateParams, ThreadResult];
