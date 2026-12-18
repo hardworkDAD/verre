@@ -24,6 +24,8 @@ public static class VerreWindowStyle {
     private static extern bool IsWindowVisible(IntPtr handle);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongW", SetLastError = true)]
     public static extern int ReadStyle(IntPtr handle, int index);
+    [DllImport("dwmapi.dll")]
+    public static extern int DwmGetWindowAttribute(IntPtr handle, uint attribute, out uint value, uint size);
 
     public static IntPtr FindCaptionedWindow(uint process) {
         IntPtr match = IntPtr.Zero;
@@ -46,6 +48,9 @@ $oldHome = $env:VERRE_HOME
 $process = $null
 try {
     $env:VERRE_HOME = $TestHome
+    New-Item -ItemType Directory -Path $TestHome -Force | Out-Null
+    '{"prefs":{"local":{"theme":"light","themeId":"parchment","themeBg":"#f5edd8"}}}' |
+        Set-Content -Encoding utf8 -LiteralPath (Join-Path $TestHome 'state.json')
     $process = Start-Process -FilePath $App -PassThru
     $timer = [Diagnostics.Stopwatch]::StartNew()
     do {
@@ -64,6 +69,21 @@ try {
         throw ('Missing native Windows caption or frame: style 0x{0:X8}' -f $style)
     }
     Write-Host 'Native Windows title bar, system menu and resize frame verified'
+    if ([Environment]::OSVersion.Version.Build -ge 22000) {
+        $timer.Restart()
+        [uint32]$caption = 0
+        [uint32]$text = 0
+        do {
+            $captionStatus = [VerreWindowStyle]::DwmGetWindowAttribute($handle, 35, [ref]$caption, 4)
+            $textStatus = [VerreWindowStyle]::DwmGetWindowAttribute($handle, 36, [ref]$text, 4)
+            if ($captionStatus -eq 0 -and $textStatus -eq 0 -and $caption -eq 0x00d8edf5 -and $text -eq 0) { break }
+            Start-Sleep -Milliseconds 250
+        } while ($timer.Elapsed.TotalSeconds -lt 10)
+        if ($captionStatus -ne 0 -or $textStatus -ne 0 -or $caption -ne 0x00d8edf5 -or $text -ne 0) {
+            throw ('Native parchment theme mismatch: caption=0x{0:X8}, text=0x{1:X8}, HRESULT={2}/{3}' -f $caption, $text, $captionStatus, $textStatus)
+        }
+        Write-Host 'Native caption matches parchment theme and has dark text'
+    }
 } finally {
     if ($process -and !$process.HasExited) {
         [void]$process.CloseMainWindow()

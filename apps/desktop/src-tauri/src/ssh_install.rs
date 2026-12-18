@@ -120,6 +120,7 @@ async fn send_payload(
         Some(26) => Err("SSH_INSTALL_EXISTS"),
         Some(27) => Err("SSH_INSTALL_VERIFY_FAILED"),
         Some(28) => Err("SSH_INSTALL_NOT_READY"),
+        Some(29) => Err("SSH_INSTALL_LINGER"),
         _ => Err("SSH_INSTALL_FAILED"),
     }
 }

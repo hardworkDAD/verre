@@ -7,6 +7,8 @@ mod ssh_auth;
 mod ssh_config;
 mod ssh_install;
 mod updater;
+#[cfg(target_os = "windows")]
+mod windows_caption;
 
 use std::error::Error;
 use std::ffi::OsStr;
@@ -321,7 +323,18 @@ fn core_window(
     #[cfg(target_os = "macos")]
     watch_window_state(&window);
     #[cfg(target_os = "windows")]
-    allow_loopback_microphone(&window, allowed_mic_origin);
+    {
+        allow_loopback_microphone(&window, allowed_mic_origin);
+        windows_caption::apply(&window, window_background(&initial_theme));
+        if let Some(theme) = handle.theme_rx.clone() {
+            let target = window.clone();
+            window.on_window_event(move |event| {
+                if matches!(event, WindowEvent::ThemeChanged(_)) {
+                    windows_caption::apply(&target, window_background(&theme.borrow()));
+                }
+            });
+        }
+    }
     if let Some(mut theme) = handle.theme_rx {
         let window = window.clone();
         tauri::async_runtime::spawn(async move {
@@ -335,6 +348,8 @@ fn core_window(
                 };
                 let _ = window.set_theme(mapped);
                 let _ = window.set_background_color(background);
+                #[cfg(target_os = "windows")]
+                windows_caption::apply(&window, background);
             }
         });
     }

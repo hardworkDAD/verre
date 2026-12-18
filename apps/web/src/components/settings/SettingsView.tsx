@@ -1323,6 +1323,7 @@ function SshHostConnection() {
         return;
       }
       const label = message === "SSH_INSTALL_USER_SERVICE" ? t("settings.sshSetupUserService")
+        : message === "SSH_INSTALL_LINGER" ? t("settings.sshSetupLinger")
         : message === "SSH_INSTALL_EXISTS" ? t("settings.sshSetupExists")
         : message === "SSH_INSTALL_ALREADY_RUNNING" ? t("settings.sshSetupRunning")
         : message.startsWith("SSH_INSTALL_") ? t("settings.sshSetupFailed")
