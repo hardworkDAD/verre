@@ -141,12 +141,12 @@ jobs:
             }
           }
           New-Item -ItemType Directory -Path 'dist-preview' | Out-Null
-          $name = 'Verre-SSH-Preview-b44367c-Windows-x64-setup.exe'
+          $name = 'Verre-SSH-Preview-04e999b-Windows-x64-setup.exe'
           $output = Join-Path 'dist-preview' $name
           Copy-Item -LiteralPath $files[0].FullName -Destination $output
           $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $output).Hash.ToLowerInvariant()
           "$hash  $name" | Set-Content -Encoding ascii -LiteralPath 'dist-preview/SHA256SUMS.txt'
-          "Verre source: b44367c062113aceef389b095b5f133371304e90" | Set-Content -Encoding ascii -LiteralPath 'dist-preview/BUILD.txt'
+          "Verre source: 04e999bb47d7f5957b6c9d4639b90a393590d812" | Set-Content -Encoding ascii -LiteralPath 'dist-preview/BUILD.txt'
       - name: Upload Windows preview artifact
         uses: actions/upload-artifact@v6
         with:

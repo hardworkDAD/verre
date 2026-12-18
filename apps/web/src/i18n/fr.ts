@@ -201,7 +201,7 @@ export const fr: Record<MessageKey, string> = {
   "composer.deliveryUnknown": "Verre n’a pas pu confirmer l’envoi. Vérifiez l’historique du fil puis choisissez Envoyer quand même ou modifiez le brouillon.",
   "composer.draftNotKept": "Ce brouillon est trop volumineux pour être conservé si Verre se ferme. Envoyez-le ou copiez-le en lieu sûr.",
   "composer.draftImagesLost": "Les pièces jointes du brouillon restauré n’ont pas été conservées. Ajoutez-les de nouveau.",
-  "composer.localFileLimit": "Ajoutez jusqu’à huit fichiers de 8 Mio maximum chacun.",
+  "composer.localFileLimit": "Ajoutez jusqu’à huit fichiers par message.",
   "composer.refreshOptions": "Actualiser les options",
   "composer.optionsAfterSend": "Plus d’options après le premier message",
   "composer.unlistedCommand": "{command} ne sera pas exécutée ici. Le message sera transmis comme texte à {agent}.",

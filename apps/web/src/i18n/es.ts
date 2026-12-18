@@ -201,7 +201,7 @@ export const es: Record<MessageKey, string> = {
   "composer.deliveryUnknown": "Verre no pudo confirmar la entrega. Revisa el historial del hilo y elige Enviar de todos modos o edita el borrador.",
   "composer.draftNotKept": "Este borrador es demasiado grande para conservarlo si Verre se cierra. Envíalo o cópialo en un lugar seguro.",
   "composer.draftImagesLost": "Los adjuntos del borrador restaurado no se conservaron. Añádelos antes de enviar.",
-  "composer.localFileLimit": "Añade hasta ocho archivos de un máximo de 8 MiB cada uno.",
+  "composer.localFileLimit": "Añade hasta ocho archivos por mensaje.",
   "composer.refreshOptions": "Actualizar opciones",
   "composer.optionsAfterSend": "Más opciones tras el primer mensaje",
   "composer.unlistedCommand": "{command} no se ejecutará aquí. El mensaje se enviará como texto a {agent}.",

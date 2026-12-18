@@ -86,11 +86,25 @@ with the attachment picker. The files stay in the browser draft until you
 press **Send**. Supported images still use inline image input; other files
 travel over the existing authenticated SSH connection into the remote
 `VERRE_HOME/attachments` directory, not into the project. The agent receives a
-reference to the uploaded file. Each non-image attachment can be up to 8 MiB,
-with up to eight per message and a 256 MiB host-side attachment store limit.
-Files are kept in that private directory so references remain valid; remove old
-attachments only when you no longer need them. HTTPS-paired browsers cannot
-use this upload route.
+reference to the uploaded file. Ordinary files stream straight to disk without
+a fixed per-file size limit, with up to eight per message. The store accepts one
+upload at a time and by default holds up to 16 GiB total and up to 4096
+attachments. When a completed upload would exceed either limit, Verre removes
+the oldest stored attachments first (not other project files or files already
+uploaded for the same draft). Set `VERRE_ATTACHMENT_QUOTA_GIB` on the remote
+**service** to an integer to change its total byte quota; `0` removes the
+configured byte quota, but the host still reserves 512 MiB of free disk
+space. A new upload needs enough temporary disk space to finish before any old
+attachments are removed. A slow active upload can continue beyond a minute;
+an upload with no new data for
+90 seconds is cancelled. Interrupted partial files are discarded, and the
+next upload also recovers leftovers after a server crash.
+
+The default remote location is `~/.verre/attachments`; with the desktop's
+one-click install it is `~/.local/share/verre-desktop-managed/v1/state/attachments`.
+Use `du -sh <attachment-directory>` to inspect usage on the host. Evicted
+attachments are no longer available from old chats; keep a copy elsewhere if
+you need it. HTTPS-paired browsers cannot use this upload route.
 
 If the network drops while the window is open, Verre reconnects to the same local listener, which opens a fresh SSH stream. The chat resyncs with the remote core; it does not automatically resend an unconfirmed prompt. Closing the window closes its local tunnel only. To return after closing the app, select the saved host and the original conversation. If you are using manual sign-in, re-enter the token. Stopping or rebooting the remote host is different: ongoing work is not guaranteed to survive a remote service restart.
 

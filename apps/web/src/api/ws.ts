@@ -351,16 +351,21 @@ export async function fetchWorkspacePdf(cwd: string, path: string, signal?: Abor
 }
 
 /** Only explicit sends call this; clipboard and drag/drop stay in the draft until then. */
-export async function uploadLocalAttachment(file: File): Promise<string> {
+export async function uploadLocalAttachment(file: File, keep: string[]): Promise<string> {
   const session = getSession();
   if (!session) throw new Error("Sign in before uploading a file");
   const query = new URLSearchParams({ name: file.name });
+  const headers: Record<string, string> = { authorization: `Bearer ${session}`, "content-type": "application/octet-stream" };
+  const protectedIds = keep.flatMap((path) => {
+    const parent = path.split(/[/\\]/).at(-2);
+    return parent && /^drop-[a-zA-Z0-9]{6}$/.test(parent) ? [parent] : [];
+  });
+  if (protectedIds.length) headers["x-verre-attachment-keep"] = protectedIds.join(",");
   const response = await fetch(`/api/workspace/attachment?${query}`, {
     method: "POST",
     credentials: "same-origin",
-    headers: { authorization: `Bearer ${session}`, "content-type": "application/octet-stream" },
+    headers,
     body: file,
-    signal: AbortSignal.timeout(60_000),
   });
   if (!response.ok) {
     const text = await response.text().catch(() => "");
