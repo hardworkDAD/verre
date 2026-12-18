@@ -239,6 +239,7 @@ export const zhHant: Record<MessageKey, string> = {
   "composer.contextShort": "上下文",
   "composer.moreOptions": "更多選項",
   "composer.loadOptions": "選項…",
+  "composer.noLoadedOptions": "此對話未回傳可調整的選項。",
   "composer.modelUnavailable": "上次選擇的模型暫時無法使用。請載入選項，或使用代理預設模型。",
   "composer.useDefaultModel": "使用預設模型",
   "composer.resetDefault": "重設為預設值",

@@ -380,6 +380,15 @@ async fn call(
             core.thread(&params.thread_id).await?.interrupt().await?;
             empty()
         }
+        "threads.prepareOptions" => {
+            let params: ThreadIdParams = parse(params)?;
+            output(
+                core.thread(&params.thread_id)
+                    .await?
+                    .prepare_options()
+                    .await?,
+            )
+        }
         "threads.setOption" => {
             let params: ThreadSetOptionParams = parse(params)?;
             output(

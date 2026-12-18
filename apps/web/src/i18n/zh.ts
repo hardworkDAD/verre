@@ -239,6 +239,7 @@ export const zh: Record<MessageKey, string> = {
   "composer.contextShort": "上下文",
   "composer.moreOptions": "更多选项",
   "composer.loadOptions": "选项…",
+  "composer.noLoadedOptions": "此会话没有返回可调选项。",
   "composer.modelUnavailable": "上次选择的模型暂不可用。请加载选项，或者选用代理默认模型。",
   "composer.useDefaultModel": "使用默认模型",
   "composer.resetDefault": "恢复默认",

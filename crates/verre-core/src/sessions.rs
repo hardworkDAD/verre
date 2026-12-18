@@ -1561,6 +1561,18 @@ impl Thread {
         Ok(())
     }
 
+    /// A user explicitly asked for this conversation's native options. Browsing history must
+    /// not call this: attaching can start the agent and load its native session.
+    pub(crate) async fn prepare_options(self: &Arc<Self>) -> Result<OptionsResult> {
+        let _operation = self.operations.lock().await;
+        let session = self.attach(None).await?;
+        let mut options = session
+            .current_options()
+            .unwrap_or_else(|| self.state.lock().unwrap().options.clone());
+        verre_agent_api::normalize_option_danger(&mut options);
+        Ok(OptionsResult { options })
+    }
+
     pub(crate) async fn set_option(
         self: &Arc<Self>,
         params: ThreadSetOptionParams,
@@ -4056,7 +4068,10 @@ mod tests {
                 "c1"
             }
             async fn send(&self, _: Vec<ContentBlock>) -> Result<()> {
-                Ok(())
+                panic!("loading options must not send a prompt")
+            }
+            fn current_options(&self) -> Option<Vec<ConfigOption>> {
+                Some(self.returned.clone())
             }
             async fn interrupt(&self) -> Result<()> {
                 Ok(())
@@ -4083,7 +4098,11 @@ mod tests {
             }
         }
 
-        struct DummyAgent;
+        struct DummyAgent {
+            session: Arc<OptionSession>,
+            attaches: Arc<std::sync::atomic::AtomicUsize>,
+            sink: Mutex<Option<verre_agent_api::EventSink>>,
+        }
         #[verre_agent_api::async_trait]
         impl verre_agent_api::Agent for DummyAgent {
             fn id(&self) -> &str {
@@ -4117,22 +4136,45 @@ mod tests {
             }
             async fn attach(
                 &self,
-                _: &str,
+                native_id: &str,
                 _: Option<&Path>,
-                _: verre_agent_api::EventSink,
+                sink: verre_agent_api::EventSink,
             ) -> Result<Arc<dyn Session>> {
-                unreachable!()
+                assert_eq!(native_id, "c1");
+                self.attaches
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                *self.sink.lock().unwrap() = Some(sink);
+                Ok(self.session.clone())
             }
             async fn shutdown(&self) {}
         }
 
         let root = tempfile::tempdir().unwrap();
         let home = crate::home::Home::open(root.path().join(".verre"), root.path().into()).unwrap();
-        let registry = crate::registry::Registry::new([
-            Arc::new(DummyAgent) as Arc<dyn verre_agent_api::Agent>
-        ])
+        let fresh = options(&["model", "thought_level", "mode"], "pro");
+        let attaches = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let registry = crate::registry::Registry::new([Arc::new(DummyAgent {
+            session: Arc::new(OptionSession {
+                emitted: Mutex::new(None),
+                returned: fresh.clone(),
+                thread: Mutex::new(None),
+                generation: 0,
+            }),
+            attaches: attaches.clone(),
+            sink: Mutex::new(None),
+        })
+            as Arc<dyn verre_agent_api::Agent>])
         .unwrap();
         let core = Core::new(home, registry);
+        let cold = Arc::new(Thread::new(
+            &core,
+            Timeline::new(new_summary("antigravity", "c1", "Historical".into(), None)),
+        ));
+        assert_eq!(attaches.load(std::sync::atomic::Ordering::Relaxed), 0);
+        assert_eq!(cold.prepare_options().await.unwrap().options, fresh);
+        assert_eq!(cold.prepare_options().await.unwrap().options, fresh);
+        assert_eq!(attaches.load(std::sync::atomic::Ordering::Relaxed), 1);
+        drop(cold);
         core.store
             .set_thread_options(
                 "antigravity:c1",

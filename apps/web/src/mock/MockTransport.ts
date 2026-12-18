@@ -101,6 +101,7 @@ const remoteManageHost = remoteParam === "manage";
 /** `?setup` starts with remote access off, on a tailnet without HTTPS certificates. */
 const tailscaleSetup = new URLSearchParams(location.search).has("setup");
 /** `?optionsFail=<agent>` makes that agent's option read fail, to show the retry state. */
+const coldThreadOptions = new URLSearchParams(location.search).get("coldThreadOptions");
 const failingOptions = new URLSearchParams(location.search).get("optionsFail");
 /** Agents that report options only from a live session, like ACP agents without a cache. */
 const SESSION_OPTIONS = new Set(["devin"]);
@@ -151,7 +152,14 @@ export class MockTransport implements Transport {
   private prefs: unknown = null;
 
   constructor() {
-    for (const thread of buildThreads()) this.threads.set(thread.summary.id, thread);
+    for (const thread of buildThreads()) {
+      if (thread.summary.id === coldThreadOptions) {
+        thread.options = [];
+        const agent = this.agents.find((candidate) => candidate.id === thread.summary.agentId);
+        if (agent) agent.auth = { ...agent.auth, state: "ok" };
+      }
+      this.threads.set(thread.summary.id, thread);
+    }
     this.refreshProjectCounts();
   }
 
@@ -832,6 +840,11 @@ export class MockTransport implements Transport {
         run.resolveRequest?.("reject");
       }
       return {};
+    },
+    "threads.prepareOptions": (params) => {
+      const thread = this.thread(params.threadId);
+      thread.options = agentOptions[thread.summary.agentId]?.options ?? [];
+      return { options: thread.options };
     },
     "threads.setOption": (params) => {
       const thread = this.thread(params.threadId);

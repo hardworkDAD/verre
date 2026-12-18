@@ -18,6 +18,7 @@ import {
   PinIcon,
   PinOffIcon,
   ScrollTextIcon,
+  SlidersHorizontalIcon,
   SquareArrowOutUpRightIcon,
   SquarePenIcon,
   SquareTerminalIcon,
@@ -48,7 +49,7 @@ import { RpcFailure } from "~/api/protocol";
 import { Composer } from "./Composer";
 import { RequestItem } from "./Items";
 import { SignInCard } from "./NewThread";
-import { prepare } from "./OptionPicker";
+import { composerControlClass, prepare } from "./OptionPicker";
 import { sourceLabel } from "./sourceLabel";
 import { Timeline, isPendingRequest } from "./Timeline";
 
@@ -171,7 +172,7 @@ export function ThreadView({ threadId }: { threadId: string }) {
               {thread ? (
                 <>
                   <DockedRequests thread={thread} />
-                  <ThreadComposer thread={thread} />
+                  <ThreadComposer key={thread.summary.id} thread={thread} />
                 </>
               ) : null}
             </div>
@@ -575,6 +576,8 @@ function ThreadComposer({ thread }: { thread: OpenThread }) {
   const agentName = agent?.name ?? summary.agentId;
   const running = summary.status === "running" || summary.status === "awaiting_input";
   const [signIn, setSignIn] = useState(false);
+  const [loadingOptions, setLoadingOptions] = useState(false);
+  const [noOptions, setNoOptions] = useState(false);
   const sideQuestion = useStore((s) => canAskSide(s, thread.summary.id)) && !thread.commands.some((command) => command.name === "btw");
   const commands = useMemo(
     () => (sideQuestion ? [...thread.commands, { name: "btw", description: t("side.command"), inputHint: null }] : thread.commands),
@@ -591,6 +594,31 @@ function ThreadComposer({ thread }: { thread: OpenThread }) {
       agentName={agentName}
       cwd={summary.cwd}
       options={thread.options}
+      leading={summary.resumable && summary.agentId === "antigravity" && !running && !needsSignIn && thread.options.length === 0 ? (
+        <>
+          <button
+            type="button"
+            className={composerControlClass}
+            disabled={loadingOptions}
+            onClick={() => {
+              if (loadingOptions) return;
+              setNoOptions(false);
+              setLoadingOptions(true);
+              void actions.prepareThreadOptions(summary.id)
+                .then((count) => setNoOptions(count === 0))
+                .catch((error: unknown) => {
+                  if (needsAuth(error)) setSignIn(true);
+                  else toast.error(errorMessage(error));
+                })
+                .finally(() => setLoadingOptions(false));
+            }}
+          >
+            {loadingOptions ? <Spinner className="size-3.5" /> : <SlidersHorizontalIcon />}
+            <span>{t(loadingOptions ? "common.loading" : "composer.loadOptions")}</span>
+          </button>
+          {noOptions ? <span role="status" className="text-xs text-muted-foreground">{t("composer.noLoadedOptions")}</span> : null}
+        </>
+      ) : undefined}
       commands={commands}
       queue={thread.queue}
       onCancelQueued={(queueId) => void actions.cancelQueued(summary.id, queueId)}

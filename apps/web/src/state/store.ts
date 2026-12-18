@@ -1884,6 +1884,13 @@ export const actions = {
       .catch((error) => toast.error(errorMessage(error)));
   },
 
+  async prepareThreadOptions(threadId: string) {
+    const previous = get().open[threadId]?.options;
+    const { options } = await client().request("threads.prepareOptions", { threadId });
+    patchOpen(threadId, (thread) => thread.options === previous ? { options } : {});
+    return get().open[threadId]?.options.length ?? options.length;
+  },
+
   async setOption(threadId: string, optionId: string, value: string) {
     patchOpen(threadId, (thread) => ({
       options: thread.options.map((option) => (option.id === optionId ? { ...option, currentValue: value } : option)),
