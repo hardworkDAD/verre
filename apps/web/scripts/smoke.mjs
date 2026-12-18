@@ -602,6 +602,21 @@ try {
   await textOnScreen("History line 450");
   await textOnScreen("Score by level");
   await textOnScreen("Relative count");
+  const codeCopy = '.chat-markdown-codeblock button[aria-label="Copy"]';
+  await click(codeCopy);
+  await waitFor(async () => (await evaluate("navigator.clipboard.readText()")) === "COPY-RECOVERY",
+    "copied only the code, not its markup");
+  await evaluate(`Object.defineProperty(navigator.clipboard, "writeText", {
+    configurable: true, value: async () => { throw new Error("fixture clipboard denial"); }
+  }); Object.defineProperty(document, "execCommand", { configurable: true, value: () => false })`);
+  try {
+    await click(codeCopy);
+    await textOnScreen("Could not copy the code. Select it and copy manually.");
+    assert.equal(await evaluate(`!!document.querySelector('.chat-markdown-codeblock button[aria-label="Copied"]')`), false);
+  } finally {
+    await evaluate("delete navigator.clipboard.writeText; delete document.execCommand");
+  }
+
   await textOnScreen("62%");
   await textOnScreen("Only files in this conversation");
   await textOnScreen("Could not load this file.");

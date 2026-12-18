@@ -29,12 +29,14 @@ export async function copyText(text: string) {
     area.style.pointerEvents = "none";
     const host = document.activeElement?.closest('[role="menu"], [role="dialog"], [role="alertdialog"]') ?? document.body;
     host.append(area);
-    area.focus({ preventScroll: true });
-    area.select();
-    area.setSelectionRange(0, text.length);
-    const ok = document.activeElement === area && document.execCommand("copy");
-    area.remove();
-    return ok;
+    try {
+      area.focus({ preventScroll: true });
+      area.select();
+      area.setSelectionRange(0, text.length);
+      return document.activeElement === area && document.execCommand("copy");
+    } finally {
+      area.remove();
+    }
   }
 }
 

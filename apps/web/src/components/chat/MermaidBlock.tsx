@@ -1,10 +1,10 @@
-import { CheckIcon, CodeIcon, CopyIcon, WorkflowIcon } from "lucide-react";
+import { CodeIcon, WorkflowIcon } from "lucide-react";
 import type { DiagramType } from "pele/lazy";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "~/i18n";
-import { copyText } from "~/lib/utils";
 import { actions } from "~/state/store";
 import { Tip } from "../ui/overlay";
+import { CopyCodeButton } from "./CopyCodeButton";
 import { useHighlighter } from "./highlight";
 
 type PeleModule = typeof import("pele/lazy");
@@ -74,7 +74,6 @@ function svgToBlobUrl(svg: SVGSVGElement): string {
 export const MermaidBlock = memo(function MermaidBlock({ code, streaming }: { code: string; streaming?: boolean }) {
   const t = useT();
   const [showCode, setShowCode] = useState(false);
-  const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -153,21 +152,7 @@ export const MermaidBlock = memo(function MermaidBlock({ code, streaming }: { co
               </button>
             </Tip>
           ) : null}
-          <Tip label={copied ? t("common.copied") : t("common.copy")}>
-            <button
-              type="button"
-              aria-label={t("common.copy")}
-              onClick={() => {
-                void copyText(code).then(() => {
-                  setCopied(true);
-                  setTimeout(() => setCopied(false), 1200);
-                });
-              }}
-              className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md opacity-70 hover:bg-accent hover:opacity-100"
-            >
-              {copied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
-            </button>
-          </Tip>
+          <CopyCodeButton code={code} />
         </div>
       </div>
       {renderDiagram ? (

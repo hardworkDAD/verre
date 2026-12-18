@@ -834,6 +834,7 @@ export const ko: Record<MessageKey, string> = {
   "image.copyUnsupported": "이 브라우저에서는 이미지 복사를 지원하지 않습니다.",
   "image.copyFailed": "이미지를 복사할 수 없습니다.",
   "image.download": "다운로드",
+  "code.copyFailed": "코드를 복사하지 못했습니다. 코드를 선택한 후 직접 복사하세요.",
   "code.wrap": "줄바꿈 켜기",
   "code.unwrap": "줄바꿈 끄기",
   "table.copy": "표 복사",

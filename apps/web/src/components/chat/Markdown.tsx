@@ -8,6 +8,7 @@ import { usePrefs } from "~/state/prefs";
 import { actions, useIsLocalDesktop, useStore } from "~/state/store";
 import { toast } from "~/state/toast";
 import { ContextMenu, Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger, Tip } from "../ui/overlay";
+import { CopyCodeButton } from "./CopyCodeButton";
 import { useHighlighter } from "./highlight";
 import { type CitationToken, type FileRefToken, isClosedFence, isMathCodeLang, lexMarkdown, type MathRenderFn, type MathToken, tokensContainMath, useMathRenderer, type VisualizationToken } from "./math";
 import { MermaidBlock } from "./MermaidBlock";
@@ -16,7 +17,6 @@ import { Visualization } from "./Visualization";
 
 function CodeBlock({ code, lang }: { code: string; lang?: string }) {
   const t = useT();
-  const [copied, setCopied] = useState(false);
   const globalWrap = usePrefs((s) => s.codeWrap);
   const [wrapOverride, setWrapOverride] = useState<boolean | null>(null);
   const wrapped = wrapOverride ?? globalWrap;
@@ -41,21 +41,7 @@ function CodeBlock({ code, lang }: { code: string; lang?: string }) {
               <WrapTextIcon className="size-3.5" />
             </button>
           </Tip>
-          <Tip label={copied ? t("common.copied") : t("common.copy")}>
-            <button
-              type="button"
-              aria-label={t("common.copy")}
-              onClick={() => {
-                void copyText(code).then(() => {
-                  setCopied(true);
-                  setTimeout(() => setCopied(false), 1200);
-                });
-              }}
-              className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md opacity-70 hover:bg-accent hover:opacity-100"
-            >
-              {copied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
-            </button>
-          </Tip>
+          <CopyCodeButton code={code} />
         </div>
       </div>
       <pre>{html ? <code dangerouslySetInnerHTML={{ __html: html }} /> : <code>{code}</code>}</pre>

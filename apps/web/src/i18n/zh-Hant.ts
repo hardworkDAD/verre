@@ -834,6 +834,7 @@ export const zhHant: Record<MessageKey, string> = {
   "image.copyUnsupported": "此瀏覽器不支援複製圖片。",
   "image.copyFailed": "無法複製圖片。",
   "image.download": "下載",
+  "code.copyFailed": "無法複製程式碼，請選取後手動複製。",
   "code.wrap": "自動換行",
   "code.unwrap": "取消換行",
   "table.copy": "複製表格",

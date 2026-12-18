@@ -834,6 +834,7 @@ export const de: Record<MessageKey, string> = {
   "image.copyUnsupported": "Bildkopieren wird in diesem Browser nicht unterstützt.",
   "image.copyFailed": "Bild konnte nicht kopiert werden.",
   "image.download": "Herunterladen",
+  "code.copyFailed": "Der Code konnte nicht kopiert werden. Markiere ihn und kopiere ihn manuell.",
   "code.wrap": "Zeilen umbrechen",
   "code.unwrap": "Zeilen nicht umbrechen",
   "table.copy": "Tabelle kopieren",

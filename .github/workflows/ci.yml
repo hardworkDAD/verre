@@ -85,6 +85,12 @@ jobs:
       - name: Test
         run: cargo test --locked --workspace --all-features
 
+      - name: Verify two-session recovery after client loss (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          cargo build --locked -p verre-cli --features acp
+          VERRE_TEST_CLI="$PWD/target/debug/verre" node --test scripts/ssh-recovery/recovery.test.mjs
+
       - name: Test production chat and HTTPS remote access in Edge
         if: runner.os == 'Windows'
         shell: bash

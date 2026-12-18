@@ -834,6 +834,7 @@ export const ja: Record<MessageKey, string> = {
   "image.copyUnsupported": "このブラウザーでは画像のコピーに対応していません。",
   "image.copyFailed": "画像をコピーできませんでした。",
   "image.download": "ダウンロード",
+  "code.copyFailed": "コードをコピーできませんでした。コードを選択して手動でコピーしてください。",
   "code.wrap": "行を折り返す",
   "code.unwrap": "折り返さない",
   "table.copy": "表をコピー",

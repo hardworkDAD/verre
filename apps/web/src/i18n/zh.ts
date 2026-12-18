@@ -834,6 +834,7 @@ export const zh: Record<MessageKey, string> = {
   "image.copyUnsupported": "当前浏览器不支持复制图片。",
   "image.copyFailed": "复制图片失败。",
   "image.download": "下载",
+  "code.copyFailed": "未能复制代码，请选中代码后手动复制。",
   "code.wrap": "自动换行",
   "code.unwrap": "取消换行",
   "table.copy": "复制表格",

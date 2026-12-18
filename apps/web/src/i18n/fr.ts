@@ -834,6 +834,7 @@ export const fr: Record<MessageKey, string> = {
   "image.copyUnsupported": "La copie d’image n’est pas prise en charge dans ce navigateur.",
   "image.copyFailed": "Impossible de copier l’image.",
   "image.download": "Télécharger",
+  "code.copyFailed": "Impossible de copier le code. Sélectionnez-le et copiez-le manuellement.",
   "code.wrap": "Retour à la ligne",
   "code.unwrap": "Ne pas renvoyer à la ligne",
   "table.copy": "Copier le tableau",

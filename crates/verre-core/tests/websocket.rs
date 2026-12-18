@@ -121,6 +121,7 @@ fn main() {
         transcript.push_str(&format!(
             "Source \u{e200}cite\u{e202}turn1view0\u{e201} again \u{e200}cite\u{e202}turn1view0\u{e202}turn2search1\u{e201}\n`{figure}`\n{outside}\n{missing}\n{other}\n{broken}\n{figure}\n{relative}\n"
         ));
+        transcript.push_str("    COPY-RECOVERY\n");
         transcript
     } else {
         "\n\n".to_owned()

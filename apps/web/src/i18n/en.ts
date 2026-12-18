@@ -832,6 +832,7 @@ export const en = {
   "image.copyUnsupported": "Copying images is not supported in this browser.",
   "image.copyFailed": "Could not copy image.",
   "image.download": "Download",
+  "code.copyFailed": "Could not copy the code. Select it and copy manually.",
   "code.wrap": "Wrap lines",
   "code.unwrap": "Don't wrap lines",
   "table.copy": "Copy table",
