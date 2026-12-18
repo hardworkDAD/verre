@@ -4,6 +4,7 @@ import { client } from "~/api/client";
 import { uploadLocalAttachment } from "~/api/ws";
 import type { AgentInfo, ConfigOption, ContentBlock, MentionKind, MentionTarget, QueuedMessage, SlashCommand, ThreadUsage } from "~/api/types";
 import { useT } from "~/i18n";
+import { includeAttachmentReferences } from "~/lib/attachmentReferences";
 import { extractContextTerms } from "~/lib/audioRecorder";
 import { basename, formatTokens } from "~/lib/format";
 import { getDesktopChrome, listenFileDrops, pickSystemFiles } from "~/lib/desktopChrome";
@@ -532,7 +533,6 @@ export function Composer(props: ComposerProps) {
     if (!canSend) return;
     const text = draft;
     const content: ContentBlock[] = [];
-    if (text.trim()) content.push({ type: "text", text });
     setSending(true);
     try {
       for (const attachment of attachments) {
@@ -551,7 +551,12 @@ export function Composer(props: ComposerProps) {
           content.push({ type: "file", path: attachment.path, name: attachment.name });
         }
       }
-      for (const path of mentioned) if (text.includes(`@${path}`)) content.push({ type: "file", path, name: basename(path) });
+      const attached = new Set(content.flatMap((block) => block.type === "file" ? [block.path] : []));
+      const prompt = includeAttachmentReferences(text, attached);
+      if (prompt.trim()) content.unshift({ type: "text", text: prompt });
+      for (const path of mentioned) {
+        if (!attached.has(path) && text.includes(`@${path}`)) content.push({ type: "file", path, name: basename(path) });
+      }
       await props.onSubmit(content);
       actions.updateDraft(props.draftKey, (current) => {
         const keptAttachments = current.attachments.filter((attachment) => !attachments.includes(attachment));

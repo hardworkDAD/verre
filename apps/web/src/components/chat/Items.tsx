@@ -29,9 +29,11 @@ import {
 import { memo, useDeferredValue, useLayoutEffect, useRef, useState } from "react";
 import type { ItemOf, ToolKind } from "~/api/types";
 import { htmlLangTag, type Translate, useLang, useT } from "~/i18n";
+import { attachmentReference } from "~/lib/attachmentReferences";
 import { clockTime, formatDuration, formatTokens } from "~/lib/format";
 import { cn, copyText } from "~/lib/utils";
 import { actions, useStore } from "~/state/store";
+import { toast } from "~/state/toast";
 import { AgentIcon } from "../AgentIcon";
 import { Button } from "../ui/button";
 import { Tip } from "../ui/overlay";
@@ -152,17 +154,26 @@ export const UserMessage = memo(function UserMessage({
           })}
         </div>
       ) : null}
-      {text ? (
+      {text || files.length > 0 ? (
         <div className="min-w-0 max-w-[80%] rounded-2xl bg-message px-4 py-2.5 text-message-foreground">
-          <CollapsibleUserText itemId={item.id} text={text} />
+          {text ? <CollapsibleUserText itemId={item.id} text={text} /> : null}
           {files.length > 0 ? (
             <div className="mt-2 flex flex-wrap gap-1.5">
               {files.map((file, index) =>
                 file.type === "file" ? (
-                  <span key={index} className="inline-flex max-w-full items-center gap-1 rounded-md bg-background/60 px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
+                  <button
+                    key={index}
+                    type="button"
+                    title={file.path}
+                    aria-label={`${t("open.copyFilePath")}: ${file.name ?? file.path}`}
+                    onClick={() => void copyText(attachmentReference(file.path)).then((ok) => {
+                      if (ok) toast.success(t("common.copied"));
+                    })}
+                    className="inline-flex max-w-full items-center gap-1 rounded-md bg-background/60 px-1.5 py-0.5 font-mono text-xs text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                  >
                     <FileIcon className="size-3 shrink-0" />
-                    <span className="truncate">{file.path}</span>
-                  </span>
+                    <span className="truncate">{file.name ?? file.path}</span>
+                  </button>
                 ) : null,
               )}
             </div>
