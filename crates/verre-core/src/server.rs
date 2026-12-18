@@ -36,6 +36,7 @@ use verre_proto::rpc::{ErrorCode, HelloParams, RpcRequest, RpcResponse};
 
 use crate::{internal, Core};
 
+mod attachments;
 mod auth;
 #[cfg(target_os = "linux")]
 mod control;
@@ -220,6 +221,7 @@ impl Server {
             .route("/api/auth/pair", post(auth::pair))
             .route("/api/auth/session", get(auth::session))
             .route("/api/workspace/file", get(workspace_file))
+            .route("/api/workspace/attachment", post(attachments::upload))
             .route("/api/ws", get(upgrade))
             .fallback(static_ui)
             .layer(middleware::from_fn_with_state(state.clone(), check_origin))

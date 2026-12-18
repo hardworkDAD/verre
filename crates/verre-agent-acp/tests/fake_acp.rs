@@ -64,6 +64,29 @@ fn main() {
     }
 }
 
+fn resource_path(uri: &str) -> std::path::PathBuf {
+    let mut encoded = uri.strip_prefix("file://").unwrap().bytes();
+    let mut decoded = Vec::new();
+    while let Some(byte) = encoded.next() {
+        if byte == b'%' {
+            let hex = [encoded.next().unwrap(), encoded.next().unwrap()];
+            decoded.push(u8::from_str_radix(std::str::from_utf8(&hex).unwrap(), 16).unwrap());
+        } else {
+            decoded.push(byte);
+        }
+    }
+    let path = String::from_utf8(decoded).unwrap();
+    #[cfg(windows)]
+    let path = if path.as_bytes().get(2) == Some(&b':') && path.starts_with('/') {
+        path[1..].to_string()
+    } else if !path.starts_with('/') {
+        format!("//{path}")
+    } else {
+        path
+    };
+    path.into()
+}
+
 fn output(mut message: Value) {
     message["jsonrpc"] = json!("2.0");
     println!("{message}");
@@ -471,7 +494,7 @@ fn fake(scenario: &str) {
                     }
                     PROMPT => {
                         let blocks = params["prompt"].as_array().unwrap();
-                        assert_eq!(blocks.len(), 3);
+                        assert_eq!(blocks.len(), 4);
                         assert_eq!(blocks[0], json!({"type":"text","text":PROMPT}));
                         assert_eq!(
                             blocks[1],
@@ -483,6 +506,10 @@ fn fake(scenario: &str) {
                             blocks[2],
                             json!({"type":"resource_link","name":"hello #.txt","uri":uri})
                         );
+                        assert_eq!(blocks[3]["type"], "resource_link");
+                        assert_eq!(blocks[3]["name"], "测试 文件 #.txt");
+                        let uploaded = resource_path(blocks[3]["uri"].as_str().unwrap());
+                        assert_eq!(std::fs::read(uploaded).unwrap(), b"exact fixture contents");
                         output(json!({"id": "unknown", "method":"_example/unknown","params":{}}));
                         update(
                             session,
@@ -1578,6 +1605,9 @@ async fn suites() {
     assert_eq!(options.commands[0].name, "help");
     agent.prepare_options(None, &BTreeMap::new()).await.unwrap();
 
+    let upload_root = tempfile::tempdir().unwrap();
+    let uploaded = upload_root.path().join("测试 文件 #.txt");
+    std::fs::write(&uploaded, b"exact fixture contents").unwrap();
     let (sink, mut events) = mpsc::unbounded_channel();
     let session = agent
         .start(
@@ -1591,6 +1621,10 @@ async fn suites() {
                 ContentBlock::File {
                     path: "hello #.txt".into(),
                     name: None,
+                },
+                ContentBlock::File {
+                    path: uploaded.to_string_lossy().into_owned(),
+                    name: Some("测试 文件 #.txt".into()),
                 },
             ]),
             sink,

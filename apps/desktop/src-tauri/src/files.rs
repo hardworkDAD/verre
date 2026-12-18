@@ -212,10 +212,10 @@ fn open_host_window(
         .min_inner_size(480.0, 520.0)
         .center();
     let builder = if let Some(session) = session {
-        builder.initialization_script(super::ssh_auth::seed_session_script(
-            &origin.ascii_serialization(),
-            session,
-        ))
+        // SSH windows use the web picker and drag/drop buffers, not Windows local paths.
+        builder.disable_drag_drop_handler().initialization_script(
+            super::ssh_auth::seed_session_script(&origin.ascii_serialization(), session),
+        )
     } else {
         builder
     };

@@ -81,6 +81,17 @@ When the token is blank, the desktop uses the authenticated SSH connection to re
 
 Verre opens a separate desktop window using the same conversation UI as the host. The desktop accepts connections only on a temporary local loopback listener; OpenSSH forwards each stream to the Verre port on remote loopback. The remote window does not get the local desktop's privileged commands. No public port, HTTPS pairing, or external browser is required for this connection.
 
+In an SSH window, paste or drop local files into the composer, or select them
+with the attachment picker. The files stay in the browser draft until you
+press **Send**. Supported images still use inline image input; other files
+travel over the existing authenticated SSH connection into the remote
+`VERRE_HOME/attachments` directory, not into the project. The agent receives a
+reference to the uploaded file. Each non-image attachment can be up to 8 MiB,
+with up to eight per message and a 256 MiB host-side attachment store limit.
+Files are kept in that private directory so references remain valid; remove old
+attachments only when you no longer need them. HTTPS-paired browsers cannot
+use this upload route.
+
 If the network drops while the window is open, Verre reconnects to the same local listener, which opens a fresh SSH stream. The chat resyncs with the remote core; it does not automatically resend an unconfirmed prompt. Closing the window closes its local tunnel only. To return after closing the app, select the saved host and the original conversation. If you are using manual sign-in, re-enter the token. Stopping or rebooting the remote host is different: ongoing work is not guaranteed to survive a remote service restart.
 
 For a read-only handoff on the Linux host itself, see [local control and

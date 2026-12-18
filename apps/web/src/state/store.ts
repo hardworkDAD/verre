@@ -71,12 +71,11 @@ export interface OpenThread {
   loadingOlder: boolean;
 }
 
-export interface DraftAttachment {
-  id: number;
-  mimeType: string;
-  data: string;
-  url: string;
-}
+export type DraftAttachmentData =
+  | { kind: "image"; mimeType: string; data: string; url: string }
+  | { kind: "file"; file: File }
+  | { kind: "remote-file"; path: string; name: string };
+export type DraftAttachment = DraftAttachmentData & { id: number };
 
 interface Draft {
   text: string;
@@ -92,7 +91,7 @@ interface SendAttempt {
 
 interface StoredDraft extends Pick<Draft, "text" | "mentioned"> {
   pending?: SendAttempt;
-  /** Images attached when the draft was saved; only the text survives a restart. */
+  /** Attachment count saved for the notice; attachment bytes never enter localStorage. */
   images?: number;
 }
 
@@ -2256,14 +2255,18 @@ export const actions = {
    * part of it has no data left to restore. */
   restoreDraft(key: string, content: ContentBlock[]): boolean {
     const text = content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n");
-    const mentioned = content.flatMap((block) => (block.type === "file" ? [block.path] : []));
+    const fileBlocks = content.filter((block) => block.type === "file");
+    const mentioned = fileBlocks.filter((block) => text.includes(`@${block.path}`)).map((block) => block.path);
+    const restoredFiles: DraftAttachment[] = fileBlocks
+      .filter((block) => !mentioned.includes(block.path))
+      .map(({ path, name }) => ({ kind: "remote-file", id: nextAttachmentId(), path, name: name ?? path.split(/[\\/]/).at(-1) ?? path }));
     const images = content.filter((block) => block.type === "image");
-    const attachments = images.flatMap(({ mimeType, data }) =>
-      data ? [{ id: nextAttachmentId(), mimeType, data, url: `data:${mimeType};base64,${data}` }] : [],
+    const attachments = images.flatMap<DraftAttachment>(({ mimeType, data }) =>
+      data ? [{ kind: "image", id: nextAttachmentId(), mimeType, data, url: `data:${mimeType};base64,${data}` }] : [],
     );
     actions.updateDraft(key, (current) => ({
       text: [text, current.text].filter((part) => part.trim()).join("\n\n"),
-      attachments: [...attachments, ...current.attachments],
+      attachments: [...attachments, ...restoredFiles, ...current.attachments],
       mentioned: [...new Set([...mentioned, ...current.mentioned])],
     }));
     return attachments.length === images.length;

@@ -1,6 +1,7 @@
 import { AlertTriangleIcon, AppWindowIcon, InfoIcon, FileIcon, ImagePlusIcon, PlusIcon, PuzzleIcon, SlashIcon, SlidersHorizontalIcon, SparklesIcon, XIcon } from "lucide-react";
 import { Fragment, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { client } from "~/api/client";
+import { uploadLocalAttachment } from "~/api/ws";
 import type { AgentInfo, ConfigOption, ContentBlock, MentionKind, MentionTarget, QueuedMessage, SlashCommand, ThreadUsage } from "~/api/types";
 import { useT } from "~/i18n";
 import { extractContextTerms } from "~/lib/audioRecorder";
@@ -10,7 +11,7 @@ import { sendsMessage } from "~/lib/keyboard";
 import { insertBlock } from "~/lib/quote";
 import { cn } from "~/lib/utils";
 import { usePrefs } from "~/state/prefs";
-import { type DraftAttachment, actions, emptyDraft, nextAttachmentId, useStore } from "~/state/store";
+import { type DraftAttachmentData, actions, emptyDraft, nextAttachmentId, useStore } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
 import { Menu, MenuItem, MenuItemHint, MenuPopup, MenuTrigger, Popover, PopoverPopup, PopoverTrigger, Tip } from "../ui/overlay";
 import { Spinner } from "../ui/primitives";
@@ -77,20 +78,24 @@ function rankTargets(targets: MentionTarget[], query: string, limit: number) {
     .map((hit) => hit.target);
 }
 
+const MAX_LOCAL_FILE = 8 * 1024 * 1024;
+const MAX_DRAFT_FILES = 8;
+const uploadedFiles = new WeakMap<File, string>();
+
 const IMAGE_NAME = /\.(png|jpe?g|gif|webp)$/i;
 
 function isImageFile(file: File) {
   return file.type.startsWith("image/") || (file.type === "" && IMAGE_NAME.test(file.name));
 }
 
-function readImage(file: File): Promise<Omit<DraftAttachment, "id">> {
+function readImage(file: File): Promise<Extract<DraftAttachmentData, { kind: "image" }>> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(reader.error);
     reader.onload = () => {
       const result = String(reader.result);
       const inferred = /^data:(image\/[\w.+-]+)/.exec(result)?.[1];
-      resolve({ mimeType: file.type || inferred || "image/png", data: result.slice(result.indexOf(",") + 1), url: result });
+      resolve({ kind: "image", mimeType: file.type || inferred || "image/png", data: result.slice(result.indexOf(",") + 1), url: result });
     };
     reader.readAsDataURL(file);
   });
@@ -198,6 +203,7 @@ export interface ComposerProps {
 export function Composer(props: ComposerProps) {
   const t = useT();
   const { text: draft, attachments, mentioned } = useStore((s) => s.drafts[props.draftKey] ?? emptyDraft);
+  const canUploadLocalFiles = useStore((s) => s.app?.remoteClient === false);
   const [trigger, setTrigger] = useState<Trigger | null>(null);
   const [highlightKey, setHighlightKey] = useState<string | null>(null);
   const [files, setFiles] = useState<{ cwd: string; paths: string[] }>({ cwd: "", paths: [] });
@@ -210,9 +216,9 @@ export function Composer(props: ComposerProps) {
   const caretRef = useRef<{ draftKey: string; start: number; end: number } | null>(null);
 
   const setDraft = (text: string) => actions.updateDraft(props.draftKey, (current) => ({ ...current, text }));
-  const appendAttachments = (images: Omit<DraftAttachment, "id">[]) => {
-    if (!images.length) return;
-    const added = images.map((image) => ({ ...image, id: nextAttachmentId() }));
+  const appendAttachments = (entries: DraftAttachmentData[]) => {
+    if (!entries.length) return;
+    const added = entries.map((entry) => ({ ...entry, id: nextAttachmentId() }));
     actions.updateDraft(props.draftKey, (current) => ({ ...current, attachments: [...current.attachments, ...added] }));
   };
 
@@ -458,6 +464,7 @@ export function Composer(props: ComposerProps) {
     );
     const inline = read.flatMap((entry) => (entry ? [entry] : []));
     appendAttachments(inline.map(({ content }) => ({
+      kind: "image",
       mimeType: content.mimeType,
       data: content.base64,
       url: `data:${content.mimeType};base64,${content.base64}`,
@@ -491,18 +498,26 @@ export function Composer(props: ComposerProps) {
   }, [props.readOnly]);
 
   const addFiles = async (list: FileList | File[]) => {
+    if (props.readOnly) return;
     const all = [...list];
-    const images = all.filter(isImageFile);
-    if (images.length < all.length) toast.info(t("composer.filesNeedDesktop"));
-    if (images.length === 0) return;
-    if (!props.imageInput) {
-      toast.info(t("composer.noImages", { agent: props.agentName }));
-      return;
+    const images = props.imageInput ? all.filter(isImageFile) : [];
+    const local = all.filter((file) => !images.includes(file));
+    if (local.length && !canUploadLocalFiles) {
+      toast.info(t(!props.imageInput && local.some(isImageFile) ? "composer.noImages" : "composer.filesNeedDesktop", { agent: props.agentName }));
     }
-    try {
-      appendAttachments(await Promise.all(images.map(readImage)));
-    } catch {
-      toast.error(t("composer.attachFailed"));
+    if (canUploadLocalFiles && local.length) {
+      const previous = useStore.getState().drafts[props.draftKey]?.attachments.filter((entry) => entry.kind === "file").length ?? 0;
+      const available = Math.max(0, MAX_DRAFT_FILES - previous);
+      const accepted = local.filter((file) => file.size <= MAX_LOCAL_FILE).slice(0, available);
+      if (accepted.length !== local.length) toast.info(t("composer.localFileLimit"));
+      appendAttachments(accepted.map((file) => ({ kind: "file", file })));
+    }
+    if (images.length) {
+      try {
+        appendAttachments(await Promise.all(images.map(readImage)));
+      } catch {
+        toast.error(t("composer.attachFailed"));
+      }
     }
   };
 
@@ -519,10 +534,20 @@ export function Composer(props: ComposerProps) {
     const text = draft;
     const content: ContentBlock[] = [];
     if (text.trim()) content.push({ type: "text", text });
-    for (const image of attachments) content.push({ type: "image", mimeType: image.mimeType, data: image.data, uri: null });
-    for (const path of mentioned) if (text.includes(`@${path}`)) content.push({ type: "file", path, name: basename(path) });
     setSending(true);
     try {
+      for (const attachment of attachments) {
+        if (attachment.kind === "image") {
+          content.push({ type: "image", mimeType: attachment.mimeType, data: attachment.data, uri: null });
+        } else if (attachment.kind === "file") {
+          const path = uploadedFiles.get(attachment.file) ?? await uploadLocalAttachment(attachment.file);
+          uploadedFiles.set(attachment.file, path);
+          content.push({ type: "file", path, name: attachment.file.name });
+        } else {
+          content.push({ type: "file", path: attachment.path, name: attachment.name });
+        }
+      }
+      for (const path of mentioned) if (text.includes(`@${path}`)) content.push({ type: "file", path, name: basename(path) });
       await props.onSubmit(content);
       actions.updateDraft(props.draftKey, (current) => {
         const keptAttachments = current.attachments.filter((attachment) => !attachments.includes(attachment));
@@ -738,14 +763,21 @@ export function Composer(props: ComposerProps) {
           <div className="flex flex-wrap gap-2 px-3 pt-3">
             {attachments.map((attachment) => (
               <div key={attachment.id} className="group/attachment relative">
-                <button
-                  type="button"
-                  aria-label={t("image.expand")}
-                  onClick={() => actions.openLightbox({ src: attachment.url, alt: t("item.image") })}
-                  className="block cursor-zoom-in rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <img src={attachment.url} alt="" className="size-14 rounded-lg border object-cover" />
-                </button>
+                {attachment.kind === "image" ? (
+                  <button
+                    type="button"
+                    aria-label={t("image.expand")}
+                    onClick={() => actions.openLightbox({ src: attachment.url, alt: t("item.image") })}
+                    className="block cursor-zoom-in rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <img src={attachment.url} alt="" className="size-14 rounded-lg border object-cover" />
+                  </button>
+                ) : (
+                  <span title={attachment.kind === "file" ? attachment.file.name : attachment.name} className="flex max-w-56 items-center gap-2 rounded-lg border px-3 py-2 text-xs">
+                    <FileIcon className="size-4 shrink-0" />
+                    <span className="truncate">{attachment.kind === "file" ? attachment.file.name : attachment.name}</span>
+                  </span>
+                )}
                 <button
                   type="button"
                   aria-label={t("composer.removeAttachment")}
@@ -797,17 +829,14 @@ export function Composer(props: ComposerProps) {
           }}
           onPaste={(event) => {
             const data = event.clipboardData;
-            const fromFiles = [...data.files].filter(isImageFile);
-            const images =
-              fromFiles.length > 0
-                ? fromFiles
-                : [...data.items]
-                    .map((item) => (item.kind === "file" && item.type.startsWith("image/") ? item.getAsFile() : null))
-                    .filter((file): file is File => file !== null);
-            if (images.length > 0) {
-              event.preventDefault();
-              void addFiles(images);
-            }
+            const pasted = data.files.length > 0
+              ? Array.from(data.files)
+              : Array.from(data.items)
+                  .map((item) => item.kind === "file" ? item.getAsFile() : null)
+                  .filter((file): file is File => file !== null);
+            if (!pasted.length) return;
+            event.preventDefault();
+            void addFiles(pasted);
           }}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -850,7 +879,7 @@ export function Composer(props: ComposerProps) {
                   <ImagePlusIcon />
                   <span className="flex min-w-0 flex-col">
                     <span className="truncate">{t("composer.attach")}</span>
-                    {!props.imageInput ? <MenuItemHint>{t("composer.noImages", { agent: props.agentName })}</MenuItemHint> : null}
+                    {!props.imageInput && !canUploadLocalFiles ? <MenuItemHint>{t("composer.noImages", { agent: props.agentName })}</MenuItemHint> : null}
                   </span>
                 </MenuItem>
                 {canMention ? (
