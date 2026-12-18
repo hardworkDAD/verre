@@ -29,6 +29,7 @@ The desktop app and `verre serve` are the same core. The Tauri shell only create
 Verre writes under `~/.verre` (`VERRE_HOME` overrides), and in the quick chat and voice folders the user may choose instead in **Settings → Storage**:
 
 - `core.lock`: an operating system lock held for the lifetime of the core. Each data directory has one owner. To run a desktop or CLI build alongside another core, give each a different `VERRE_HOME`.
+- `ssh-<port>.sock`: a Linux-only, same-user socket for optional SSH desktop sign-in. It exists only while the server is running with `--ssh-login` (a stale socket is removed next time that server starts).
 - `config.json`: `Settings` from `verre-proto`.
 - `state.json`: local bootstrap token, session token hashes, paired devices and their push subscriptions, the push signing key, per-device preferences, thread and project overlays, cached agent options, official rate-limit snapshots, and the folders chosen in Settings → Storage (`locations`).
 - `index.db`: thread index and full-text search. Disposable; rebuilt from the agents' stores. Hourly upkeep rebuilds the file when at least 64 MiB and a quarter of it are free pages. When it cannot open, the core runs on an in-memory index and reports why in `AppInfo.indexError`.

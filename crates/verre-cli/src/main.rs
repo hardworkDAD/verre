@@ -23,6 +23,16 @@ enum Command {
         /// Allow device pairing through this HTTPS reverse proxy origin.
         #[arg(long, value_name = "HTTPS_ORIGIN", requires = "port")]
         remote_url: Option<String>,
+        /// Allow the same Linux user to request one-time desktop SSH login tickets.
+        #[cfg(target_os = "linux")]
+        #[arg(long)]
+        ssh_login: bool,
+    },
+    #[cfg(target_os = "linux")]
+    #[command(hide = true)]
+    SshTicket {
+        #[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
+        port: u16,
     },
     Agents,
     Probe(probe::Args),
@@ -61,6 +71,17 @@ async fn main() -> ExitCode {
 }
 
 async fn run(cli: Cli) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    if let Command::SshTicket { port } = cli.command {
+        use std::io::{IsTerminal, Write};
+        let stdout = std::io::stdout();
+        if stdout.is_terminal() {
+            return Err("SSH login tickets are only returned to non-interactive clients".into());
+        }
+        let ticket = verre_core::server::read_ssh_ticket(port).await?;
+        stdout.lock().write_all(ticket.as_bytes())?;
+        return Ok(());
+    }
     let home = Home::discover()?;
     let registry = Registry::from_settings(&home.settings())?;
     let core = Core::new(home, registry);
@@ -69,8 +90,14 @@ async fn run(cli: Cli) -> Result<()> {
             port,
             open,
             remote_url,
+            #[cfg(target_os = "linux")]
+            ssh_login,
         } => {
             let mut server = Server::bind(core, port).await?;
+            #[cfg(target_os = "linux")]
+            if ssh_login {
+                server.enable_ssh_login()?;
+            }
             if let Some(origin) = remote_url {
                 server.enable_remote_proxy(&origin)?;
             }
@@ -84,6 +111,8 @@ async fn run(cli: Cli) -> Result<()> {
             server.serve(shutdown()).await?;
             return Ok(());
         }
+        #[cfg(target_os = "linux")]
+        Command::SshTicket { .. } => unreachable!("handled before opening Verre storage"),
         Command::Agents => {
             println!("{:<16} {:<12} {:<12} PATH", "AGENT", "STATUS", "VERSION");
             for agent in core.agents(false).await {

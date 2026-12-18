@@ -9,6 +9,7 @@ use tokio::{
 };
 
 const MAX_STREAMS: usize = 8;
+const TICKET_RESPONSE_LIMIT: u64 = 128;
 
 #[derive(Clone)]
 pub(crate) struct Target {
@@ -49,7 +50,7 @@ impl Target {
         })
     }
 
-    fn command(&self) -> Command {
+    fn base_command(&self) -> Command {
         let mut command = Command::new(&self.ssh);
         command
             .args([
@@ -80,11 +81,7 @@ impl Target {
                 "StdinNull=no",
                 "-o",
                 "PermitLocalCommand=no",
-                "-W",
             ])
-            .arg(format!("127.0.0.1:{}", self.verre_port))
-            .arg(&self.destination)
-            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .kill_on_drop(true);
         #[cfg(target_os = "windows")]
@@ -92,6 +89,59 @@ impl Target {
         #[cfg(target_os = "linux")]
         verre_agent_api::process::remove_appimage_environment(command.as_std_mut());
         command
+    }
+
+    fn command(&self) -> Command {
+        let mut command = self.base_command();
+        command
+            .arg("-W")
+            .arg(format!("127.0.0.1:{}", self.verre_port))
+            .arg(&self.destination)
+            .stdin(Stdio::piped());
+        command
+    }
+
+    fn ticket_command(&self) -> Command {
+        let mut command = self.base_command();
+        command
+            .args(["-o", "ClearAllForwardings=yes", "-o", "RemoteCommand=none"])
+            .arg(&self.destination)
+            .args(["verre", "ssh-ticket", "--port"])
+            .arg(self.verre_port.to_string())
+            .stdin(Stdio::null())
+            .stderr(Stdio::null());
+        command
+    }
+
+    pub(crate) async fn ticket(&self) -> Result<String, String> {
+        const UNAVAILABLE: &str = "SSH_LOGIN_UNAVAILABLE";
+        timeout(Duration::from_secs(12), async {
+            let mut child = self.ticket_command().spawn().map_err(|_| UNAVAILABLE)?;
+            let mut output = Vec::new();
+            let size = child
+                .stdout
+                .take()
+                .expect("piped")
+                .take(TICKET_RESPONSE_LIMIT)
+                .read_to_end(&mut output)
+                .await
+                .map_err(|_| UNAVAILABLE)?;
+            if size as u64 == TICKET_RESPONSE_LIMIT {
+                return Err(UNAVAILABLE);
+            }
+            if !child.wait().await.map_err(|_| UNAVAILABLE)?.success() {
+                return Err(UNAVAILABLE);
+            }
+            let ticket = String::from_utf8(output).map_err(|_| UNAVAILABLE)?;
+            if verre_core::server::valid_ssh_ticket(&ticket) {
+                Ok(ticket)
+            } else {
+                Err(UNAVAILABLE)
+            }
+        })
+        .await
+        .map_err(|_| UNAVAILABLE)?
+        .map_err(str::to_owned)
     }
 
     pub(crate) async fn check(&self, local: SocketAddr) -> Result<(), String> {
@@ -248,6 +298,24 @@ mod tests {
         ));
         assert!(!health_response(b"HTTP/1.1 200 OK\r\n\r\n{\"ok\":true}"));
         assert!(!health_response(b"HTTP/1.1 200 OK\r\n\r\n{\"ok\":"));
+    }
+
+    #[test]
+    fn automatic_login_runs_only_the_fixed_verre_helper_without_forwarding() {
+        let target = Target {
+            destination: "me@box".into(),
+            verre_port: 48000,
+            ssh: "/test/ssh".into(),
+        };
+        let command = target.ticket_command();
+        let args: Vec<_> = command.as_std().get_args().collect();
+        assert!(args.iter().any(|arg| *arg == "StrictHostKeyChecking=yes"));
+        assert!(args.iter().any(|arg| *arg == "ClearAllForwardings=yes"));
+        assert!(!args.iter().any(|arg| *arg == "-W"));
+        assert_eq!(
+            &args[args.len() - 5..],
+            &["me@box", "verre", "ssh-ticket", "--port", "48000"]
+        );
     }
 
     #[test]

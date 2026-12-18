@@ -749,7 +749,19 @@ pub(super) async fn local(
     {
         return StatusCode::FORBIDDEN.into_response();
     }
-    if !state.core.home.check_token(&request.token) {
+    let valid = if request.token.starts_with("ssh_") {
+        #[cfg(target_os = "linux")]
+        {
+            state.ssh_tickets.redeem(&request.token, Instant::now())
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            false
+        }
+    } else {
+        state.core.home.check_token(&request.token)
+    };
+    if !valid {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     match state.core.home.new_local_session() {

@@ -42,6 +42,17 @@ services of Apple, Google, Mozilla and Microsoft. Each message is encrypted for
 the subscribing browser (RFC 8291) and signed with a key Verre keeps in
 `state.json` (RFC 8292); it carries the thread title and a short status.
 
+Linux headless servers can opt in to desktop SSH sign-in with
+`verre serve --ssh-login`. The CLI helper gets a one-time ticket through an
+private Unix socket in the service data directory, with kernel-verified matching effective user IDs on
+both ends. The ticket is valid for 60 seconds and can only be redeemed once
+at that instance's existing local authentication endpoint. The server
+keeps pending ticket hashes in memory and the desktop does not save the
+ticket or request the startup token. Successful redemption grants a normal
+local session, not the narrower paired-device permissions. Keep the flag
+off if you do not want Verre login available to SSH users of the service
+account. SSH users limited to port forwarding cannot request a ticket.
+
 ## Local data & raw wire logs (`~/.verre`)
 
 - **`config.json`**: application settings (`Settings`), including agent paths,

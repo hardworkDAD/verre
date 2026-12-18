@@ -132,12 +132,17 @@ pub(crate) struct ProjectOverlay {
 
 impl Home {
     pub fn discover() -> Result<Self> {
+        let (root, user_home) = Self::discovery_paths()?;
+        Self::open(root, user_home)
+    }
+
+    pub(crate) fn discovery_paths() -> Result<(PathBuf, PathBuf)> {
         let user_home =
             std::env::home_dir().ok_or_else(|| internal("Home directory unavailable"))?;
         let root = std::env::var_os("VERRE_HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| user_home.join(".verre"));
-        Self::open(root, user_home)
+        Ok((root, user_home))
     }
 
     pub fn open(root: PathBuf, user_home: PathBuf) -> Result<Self> {

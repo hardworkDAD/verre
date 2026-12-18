@@ -136,7 +136,9 @@ pub async fn open_ssh_host(
         return focus_host(&existing);
     }
     let token = token.trim();
-    if token.len() != 64 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    if !token.is_empty()
+        && (token.len() != 64 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    {
         return Err("Paste the local token from the remote Verre server's startup link".into());
     }
     let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
@@ -144,6 +146,14 @@ pub async fn open_ssh_host(
         .map_err(|error| format!("Could not bind a local SSH tunnel: {error}"))?;
     let address = listener.local_addr().map_err(|error| error.to_string())?;
     target.check(address).await?;
+    if let Some(existing) = app.get_webview_window(&label) {
+        return focus_host(&existing);
+    }
+    let token = if token.is_empty() {
+        target.ticket().await?
+    } else {
+        token.to_owned()
+    };
     if let Some(existing) = app.get_webview_window(&label) {
         return focus_host(&existing);
     }

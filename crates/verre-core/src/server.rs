@@ -39,6 +39,10 @@ use crate::{internal, Core};
 mod auth;
 mod lan;
 mod rpc;
+#[cfg(target_os = "linux")]
+mod ssh_login;
+#[cfg(target_os = "linux")]
+pub use ssh_login::read_ssh_ticket;
 mod tailscale;
 
 include!(concat!(env!("OUT_DIR"), "/assets.rs"));
@@ -59,15 +63,28 @@ const WS_RESYNC_FRAME: &str = r#"{"event":"app.resync","data":{}}"#;
 const MAX_CONCURRENT_PDF_STREAMS: usize = 4;
 const PDF_STREAM_CHUNK: usize = 64 * 1024;
 
+pub fn valid_ssh_ticket(ticket: &str) -> bool {
+    ticket.strip_prefix("ssh_").is_some_and(|secret| {
+        secret.len() == 64
+            && secret
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    })
+}
+
 pub struct Server {
     listener: TcpListener,
     state: Arc<HttpState>,
     stop: watch::Sender<bool>,
+    #[cfg(target_os = "linux")]
+    ssh_login: Option<ssh_login::LoginListener>,
 }
 
 struct HttpState {
     core: Arc<Core>,
     auth: auth::Auth,
+    #[cfg(target_os = "linux")]
+    ssh_tickets: ssh_login::Tickets,
     address: SocketAddr,
     web_dir: Option<PathBuf>,
     stopping: watch::Receiver<bool>,
@@ -99,6 +116,8 @@ impl Server {
         let state = Arc::new(HttpState {
             core,
             auth: auth::Auth::new(),
+            #[cfg(target_os = "linux")]
+            ssh_tickets: ssh_login::Tickets::default(),
             address,
             web_dir: std::env::var_os("VERRE_WEB_DIR").map(PathBuf::from),
             stopping,
@@ -110,6 +129,8 @@ impl Server {
             listener,
             state,
             stop,
+            #[cfg(target_os = "linux")]
+            ssh_login: None,
         })
     }
 
@@ -125,6 +146,17 @@ impl Server {
         )
     }
 
+    #[cfg(target_os = "linux")]
+    pub fn enable_ssh_login(&mut self) -> io::Result<()> {
+        if self.ssh_login.is_none() {
+            self.ssh_login = Some(ssh_login::bind(
+                self.state.core.home.root(),
+                self.address().port(),
+            )?);
+        }
+        Ok(())
+    }
+
     pub fn enable_remote_proxy(&mut self, origin: &str) -> Result<()> {
         self.state.auth.enable_remote_proxy(origin)
     }
@@ -135,6 +167,12 @@ impl Server {
     ) -> io::Result<()> {
         let core = self.state.core.clone();
         let state = self.state.clone();
+        #[cfg(target_os = "linux")]
+        let mut ssh_tasks = tokio::task::JoinSet::new();
+        #[cfg(target_os = "linux")]
+        if let Some(listener) = self.ssh_login {
+            ssh_tasks.spawn(ssh_login::serve(listener, state.clone()));
+        }
         let app = Router::new()
             .route("/api/health", get(health))
             .route("/api/auth/local", post(auth::local))
@@ -168,6 +206,8 @@ impl Server {
             self.stop.send_replace(true);
         })
         .await;
+        #[cfg(target_os = "linux")]
+        ssh_tasks.shutdown().await;
         resume.abort();
         let _ = resume.await;
         serve_watch.abort();

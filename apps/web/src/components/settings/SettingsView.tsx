@@ -1311,7 +1311,8 @@ function SshHostConnection() {
       setRecent(saveSshHosts([host, ...recent]));
       setToken("");
     } catch (error) {
-      toast.error(errorMessage(error));
+      const message = errorMessage(error);
+      toast.error(message === "SSH_LOGIN_UNAVAILABLE" ? t("settings.sshLoginUnavailable") : message);
     } finally {
       setBusy(false);
     }
