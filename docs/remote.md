@@ -118,3 +118,24 @@ Turn on **Settings → Notifications → Notifications on this device** on the p
 - **Stop remote access** closes active remote sessions and invalidates the current pairing code, while keeping paired devices registered.
 - **Revoke** deletes a device's session token so it must pair again (a remote browser can also revoke itself).
 - Verre binds `127.0.0.1`, plus the private LAN address only while local network access is on; reachability otherwise stays bounded by your tailnet or private proxy ACLs.
+
+### First-time installation from an SSH preview build
+
+Preview builds with bundled Linux x86-64 or arm64 CLI binaries can help set up a
+remote host. Connect to a known SSH host first. If SSH succeeds but the Verre
+loopback port refuses the connection, choose **Install and start Verre**. The
+desktop will not install or start anything as part of an ordinary connection.
+
+The SSH account must be a non-root user with a running systemd user manager and
+lingering already enabled (verify with `loginctl show-user "$USER" -p Linger`).
+An administrator can choose whether to enable that policy. Without it, use a
+separately supervised `verre serve --port 47600 --ssh-login` instead.
+
+The preview sends the bundled binary over SSH, verifies its SHA-256 on the
+remote host, and creates an isolated install at
+`~/.local/share/verre-desktop-managed/v1`. It never uses sudo, changes login
+policy, or replaces an existing binary. The user service is temporary for the
+current boot, survives SSH disconnection with lingering, and can be stopped
+with `systemctl --user stop verre-desktop-managed.service`. One managed instance
+is supported per Linux account; its data remains on the server. Normal SSH login,
+host key checking and forwarding requirements still apply.
