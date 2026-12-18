@@ -53,7 +53,7 @@ jobs:
           "$binary" serve --help | grep -F -- --ssh-login
           mkdir -p dist-payload
           cp "$binary" "dist-payload/verre-linux-$ARCH"
-          printf 'Verre source: a50a8248f76e38cedd324b8644325854d0eb1742\n' > dist-payload/BUILD.txt
+          printf 'Verre source: 1b0518058dca37220954af91c049544f5e70c906\n' > dist-payload/BUILD.txt
           (cd dist-payload && sha256sum "verre-linux-$ARCH" > "verre-linux-$ARCH.sha256")
       - uses: actions/upload-artifact@v6
         with:
@@ -144,12 +144,12 @@ jobs:
             }
           }
           New-Item -ItemType Directory -Path 'dist-preview' | Out-Null
-          $name = 'Verre-SSH-Preview-a50a824-Windows-x64-setup.exe'
+          $name = 'Verre-SSH-Preview-1b05180-Windows-x64-setup.exe'
           $output = Join-Path 'dist-preview' $name
           Copy-Item -LiteralPath $files[0].FullName -Destination $output
           $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $output).Hash.ToLowerInvariant()
           "$hash  $name" | Set-Content -Encoding ascii -LiteralPath 'dist-preview/SHA256SUMS.txt'
-          "Verre source: a50a8248f76e38cedd324b8644325854d0eb1742" | Set-Content -Encoding ascii -LiteralPath 'dist-preview/BUILD.txt'
+          "Verre source: 1b0518058dca37220954af91c049544f5e70c906" | Set-Content -Encoding ascii -LiteralPath 'dist-preview/BUILD.txt'
       - name: Upload Windows preview artifact
         uses: actions/upload-artifact@v6
         with:

@@ -28,9 +28,14 @@ pub(crate) fn available() -> bool {
 
 // The source is compiled into the app; only a validated numeric port, byte count, and hex digest
 // are passed as parameters. No destinations or credentials are interpolated into the remote shell.
-fn command(port: u16, hash: &str, size: usize) -> String {
+fn command(port: u16, hash: &str, size: usize, replace_managed: bool) -> String {
     let quoted = INSTALL_SCRIPT.replace('\'', "'\\''");
-    format!("exec sh -c '{quoted}' sh {port} {hash} {size}")
+    let mode = if replace_managed {
+        "replace"
+    } else {
+        "install"
+    };
+    format!("exec sh -c '{quoted}' sh {port} {hash} {size} {mode}")
 }
 
 #[tauri::command]
@@ -38,6 +43,7 @@ pub(crate) async fn install_ssh_host(
     window: WebviewWindow,
     destination: String,
     verre_port: u16,
+    replace_managed: Option<bool>,
 ) -> Result<(), String> {
     require_local_window(&window)?;
     let target = Target::new(destination.trim().to_owned(), verre_port)?;
@@ -45,10 +51,12 @@ pub(crate) async fn install_ssh_host(
         return Err("SSH_INSTALL_UNSUPPORTED".into());
     }
 
-    // Fail closed unless SSH actually rejected the loopback TCP probe. Do not replace a running
-    // service or interpret an authentication error as a missing installation.
+    let replace_managed = replace_managed.unwrap_or(false);
+    // A running service may only be replaced through the explicit UI confirmation. The remote
+    // script then validates that it owns the exact managed unit before touching any process.
     let probe: std::net::SocketAddr = "127.0.0.1:47600".parse().expect("loopback address");
     match target.check(probe).await {
+        Ok(()) if replace_managed => {}
         Ok(()) => return Err("SSH_INSTALL_ALREADY_RUNNING".into()),
         Err(error) if error == "SSH_VERRE_PORT_CLOSED" => {}
         Err(error) => return Err(error),
@@ -72,7 +80,7 @@ pub(crate) async fn install_ssh_host(
         return Err("SSH_INSTALL_UNSUPPORTED".into());
     }
 
-    let launch = command(verre_port, hash, size as usize);
+    let launch = command(verre_port, hash, size as usize, replace_managed);
     timeout(Duration::from_secs(150), async {
         let child = target
             .remote_command(&launch)
@@ -121,6 +129,7 @@ async fn send_payload(
         Some(27) => Err("SSH_INSTALL_VERIFY_FAILED"),
         Some(28) => Err("SSH_INSTALL_NOT_READY"),
         Some(29) => Err("SSH_INSTALL_LINGER"),
+        Some(30) => Err("SSH_INSTALL_BUSY"),
         _ => Err("SSH_INSTALL_FAILED"),
     }
 }
