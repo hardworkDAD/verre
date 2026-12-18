@@ -199,7 +199,7 @@ export const en = {
   "composer.deliveryUnknown": "Verre could not confirm delivery. Check your thread history, then choose Send anyway or edit the draft.",
   "composer.draftNotKept": "This draft is too large to keep if Verre closes. Send it or copy it somewhere safe.",
   "composer.draftImagesLost": "The attachments in this restored draft were not kept. Add them again before sending.",
-  "composer.localFileLimit": "Add up to eight files, with at most 8 MiB per file.",
+  "composer.localFileLimit": "Add up to eight files per message.",
   "composer.refreshOptions": "Refresh options",
   "composer.optionsAfterSend": "More options after the first message",
   "composer.unlistedCommand": "{command} won’t run here. The message will be sent as text to {agent}.",

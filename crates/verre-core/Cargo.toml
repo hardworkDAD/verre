@@ -27,7 +27,7 @@ serde_json.workspace = true
 sha2 = "0.10"
 subtle = "2"
 tempfile = "3"
-tokio = { version = "1", features = ["fs", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }
 verre-agent-api = { path = "../verre-agent-api" }
 verre-agent-acp = { path = "../verre-agent-acp", optional = true }
 verre-agent-claude = { path = "../verre-agent-claude", optional = true }

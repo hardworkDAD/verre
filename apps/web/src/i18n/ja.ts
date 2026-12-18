@@ -201,7 +201,7 @@ export const ja: Record<MessageKey, string> = {
   "composer.deliveryUnknown": "Verre は配信を確認できませんでした。スレッド履歴を確認してから「このまま送信」を選ぶか下書きを編集してください。",
   "composer.draftNotKept": "この下書きは大きすぎるため、Verre を閉じると残りません。送信するか、別の場所にコピーしてください。",
   "composer.draftImagesLost": "復元した下書きの添付ファイルは保存されていません。送信前に追加し直してください。",
-  "composer.localFileLimit": "1 ファイルにつき最大 8 MiB、8 ファイルまで添付できます。",
+  "composer.localFileLimit": "1 メッセージにつき最大 8 ファイルまで添付できます。",
   "composer.refreshOptions": "オプションを更新",
   "composer.optionsAfterSend": "最初の送信後にさらに選択できます",
   "composer.unlistedCommand": "{command} は実行されず、通常のメッセージとして {agent} に送信されます。",

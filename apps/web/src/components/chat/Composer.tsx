@@ -78,7 +78,6 @@ function rankTargets(targets: MentionTarget[], query: string, limit: number) {
     .map((hit) => hit.target);
 }
 
-const MAX_LOCAL_FILE = 8 * 1024 * 1024;
 const MAX_DRAFT_FILES = 8;
 const uploadedFiles = new WeakMap<File, string>();
 
@@ -508,7 +507,7 @@ export function Composer(props: ComposerProps) {
     if (canUploadLocalFiles && local.length) {
       const previous = useStore.getState().drafts[props.draftKey]?.attachments.filter((entry) => entry.kind === "file").length ?? 0;
       const available = Math.max(0, MAX_DRAFT_FILES - previous);
-      const accepted = local.filter((file) => file.size <= MAX_LOCAL_FILE).slice(0, available);
+      const accepted = local.slice(0, available);
       if (accepted.length !== local.length) toast.info(t("composer.localFileLimit"));
       appendAttachments(accepted.map((file) => ({ kind: "file", file })));
     }
@@ -540,7 +539,12 @@ export function Composer(props: ComposerProps) {
         if (attachment.kind === "image") {
           content.push({ type: "image", mimeType: attachment.mimeType, data: attachment.data, uri: null });
         } else if (attachment.kind === "file") {
-          const path = uploadedFiles.get(attachment.file) ?? await uploadLocalAttachment(attachment.file);
+          const keep = attachments.flatMap((other) => {
+            if (other.kind !== "file") return [];
+            const path = uploadedFiles.get(other.file);
+            return path ? [path] : [];
+          });
+          const path = uploadedFiles.get(attachment.file) ?? await uploadLocalAttachment(attachment.file, keep);
           uploadedFiles.set(attachment.file, path);
           content.push({ type: "file", path, name: attachment.file.name });
         } else {

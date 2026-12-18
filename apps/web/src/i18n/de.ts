@@ -201,7 +201,7 @@ export const de: Record<MessageKey, string> = {
   "composer.deliveryUnknown": "Verre konnte die Zustellung nicht bestätigen. Prüfe den Verlauf und wähle Trotzdem senden oder bearbeite den Entwurf.",
   "composer.draftNotKept": "Dieser Entwurf ist zu groß, um ein Schließen von Verre zu überstehen. Sende ihn oder kopiere ihn an einen sicheren Ort.",
   "composer.draftImagesLost": "Die Anhänge des wiederhergestellten Entwurfs fehlen. Füge sie vor dem Senden erneut hinzu.",
-  "composer.localFileLimit": "Füge bis zu acht Dateien mit jeweils höchstens 8 MiB hinzu.",
+  "composer.localFileLimit": "Füge pro Nachricht bis zu acht Dateien hinzu.",
   "composer.refreshOptions": "Optionen aktualisieren",
   "composer.optionsAfterSend": "Weitere Optionen nach der ersten Nachricht",
   "composer.unlistedCommand": "{command} wird hier nicht ausgeführt. Die Nachricht geht als Text an {agent}.",
