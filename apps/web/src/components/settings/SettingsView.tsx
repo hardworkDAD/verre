@@ -1271,6 +1271,7 @@ function SshHostConnection() {
   const t = useT();
   const { sshInstall } = useDesktopChrome();
   const [setupHost, setSetupHost] = useState<SshHost | null>(null);
+  const [confirmInstall, setConfirmInstall] = useState(false);
   const [recent, setRecent] = useState(loadSshHosts);
   const [aliases, setAliases] = useState<string[] | null>([]);
   const [destination, setDestination] = useState("");
@@ -1304,13 +1305,13 @@ function SshHostConnection() {
   const connect = async (install = false) => {
     if (busy) return;
     const host = normalizeSshHost(destination, Number(port));
-    if (!host || (install && (!setupHost || sshHostKey(setupHost) !== sshHostKey(host)))) {
+    if (!host) {
       toast.error(t("settings.sshHostInvalid"));
       return;
     }
     setBusy(true);
     try {
-      if (install) await window.__TAURI_INTERNALS__!.invoke!("install_ssh_host", { ...host });
+      if (install) await window.__TAURI_INTERNALS__!.invoke!("install_ssh_host", { ...host, replaceManaged: true });
       await window.__TAURI_INTERNALS__!.invoke!("open_ssh_host", { ...host, token: install ? "" : token.trim() });
       setSetupHost(null);
       setRecent(saveSshHosts([host, ...recent]));
@@ -1322,7 +1323,8 @@ function SshHostConnection() {
         toast.error(t("settings.sshPortClosed", { port: host.verrePort }));
         return;
       }
-      const label = message === "SSH_INSTALL_USER_SERVICE" ? t("settings.sshSetupUserService")
+      const label = message === "SSH_INSTALL_BUSY" ? t("settings.sshUpgradeBusy")
+        : message === "SSH_INSTALL_USER_SERVICE" ? t("settings.sshSetupUserService")
         : message === "SSH_INSTALL_LINGER" ? t("settings.sshSetupLinger")
         : message === "SSH_INSTALL_EXISTS" ? t("settings.sshSetupExists")
         : message === "SSH_INSTALL_ALREADY_RUNNING" ? t("settings.sshSetupRunning")
@@ -1414,15 +1416,27 @@ function SshHostConnection() {
               {t("settings.connectHost")}
             </Button>
           </div>
-          {setupHost && sshInstall && (
+          {sshInstall ? (
             <div className="grid gap-2 rounded-lg border border-border p-3">
-              <p className="text-xs text-muted-foreground">{t("settings.sshSetupHint", { host: sshHostKey(setupHost) })}</p>
-              <Button type="button" size="sm" className="w-fit" disabled={busy} onClick={() => void connect(true)}>
+              {setupHost ? <p className="text-xs text-muted-foreground">{t("settings.sshSetupHint", { host: sshHostKey(setupHost) })}</p> : null}
+              <Button type="button" size="sm" className="w-fit" disabled={busy || !normalizeSshHost(destination, Number(port))} onClick={() => setConfirmInstall(true)}>
                 {t("settings.sshSetupAction")}
               </Button>
             </div>
-          )}
+          ) : null}
         </form>
+        {confirmInstall ? (
+          <Dialog open onOpenChange={(open) => !open && setConfirmInstall(false)}>
+            <DialogPopup className="max-w-md">
+              <DialogTitle>{t("settings.sshSetupAction")}</DialogTitle>
+              <p className="mt-2 text-sm text-muted-foreground">{t("settings.sshUpgradeConfirm", { host: destination.trim() + ":" + port })}</p>
+              <div className="mt-4 flex justify-end gap-2">
+                <Button type="button" variant="ghost" onClick={() => setConfirmInstall(false)}>{t("common.cancel")}</Button>
+                <Button type="button" onClick={() => { setConfirmInstall(false); void connect(true); }}>{t("settings.sshUpgradeProceed")}</Button>
+              </div>
+            </DialogPopup>
+          </Dialog>
+        ) : null}
         {recent.map((host) => (
           <Row key={sshHostKey(host)} label={<span className="break-all font-mono text-xs">{sshHostKey(host)}</span>}>
             <Button size="xs" variant="outline" disabled={busy} onClick={() => select(host)}>
