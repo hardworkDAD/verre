@@ -1312,7 +1312,11 @@ function SshHostConnection() {
       setToken("");
     } catch (error) {
       const message = errorMessage(error);
-      toast.error(message === "SSH_LOGIN_UNAVAILABLE" ? t("settings.sshLoginUnavailable") : message);
+      const label = message === "SSH_LOGIN_UNAVAILABLE" ? t("settings.sshLoginUnavailable")
+        : message === "SSH_TOKEN_REJECTED" ? t("settings.sshTokenRejected")
+        : message === "SSH_TOKEN_UNAVAILABLE" ? t("settings.sshTokenUnavailable")
+        : message;
+      toast.error(label);
     } finally {
       setBusy(false);
     }

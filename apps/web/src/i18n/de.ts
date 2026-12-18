@@ -310,6 +310,8 @@ export const de: Record<MessageKey, string> = {
   "settings.sshHost": "Über SSH verbinden",
   "settings.sshHostHint": "Verwende einen vertrauenswürdigen SSH-Host mit separat laufendem Verre-Server. Lass das Token für die automatische Anmeldung leer oder füge es aus dem Startlink ein. Es wird nicht gespeichert.",
   "settings.sshLoginUnavailable": "Automatische SSH-Anmeldung nicht verfügbar. Starte Verre auf dem Linux-Host mit --ssh-login und demselben SSH-Konto oder füge das Starttoken ein.",
+  "settings.sshTokenRejected": "Verre hat das Starttoken abgelehnt. Prüfe das Token für diesen Host.",
+  "settings.sshTokenUnavailable": "Das Verre-Token konnte über SSH nicht überprüft werden. Prüfe die Verbindung und versuche es erneut.",
   "settings.sshDestination": "SSH-Host oder Alias",
   "settings.sshVerrePort": "Verre-Port auf dem Host",
   "settings.sshToken": "Verre-Zugriffstoken",

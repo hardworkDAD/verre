@@ -96,7 +96,9 @@ async fn run(cli: Cli) -> Result<()> {
             let mut server = Server::bind(core, port).await?;
             #[cfg(target_os = "linux")]
             if ssh_login {
-                server.enable_ssh_login()?;
+                if let Err(error) = server.enable_ssh_login() {
+                    eprintln!("Verre SSH automatic sign-in unavailable: {error}. Manual sign-in remains available.");
+                }
             }
             if let Some(origin) = remote_url {
                 server.enable_remote_proxy(&origin)?;

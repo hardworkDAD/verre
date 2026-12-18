@@ -310,6 +310,8 @@ export const ja: Record<MessageKey, string> = {
   "settings.sshHost": "SSH で接続",
   "settings.sshHostHint": "信頼済みの SSH ホストで Verre サーバーを別途起動してください。自動ログインを試すにはトークンを空欄にするか、起動リンクのトークンを入力します。トークンは保存されません。",
   "settings.sshLoginUnavailable": "SSH 自動ログインを利用できません。SSH と同じアカウントでリモート Linux の Verre を --ssh-login 付きで起動するか、起動トークンを貼り付けてください。",
+  "settings.sshTokenRejected": "Verre が起動トークンを拒否しました。このホストのトークンを確認してください。",
+  "settings.sshTokenUnavailable": "SSH 経由で Verre トークンを確認できません。接続を確認して再試行してください。",
   "settings.sshDestination": "SSH ホストまたはエイリアス",
   "settings.sshVerrePort": "リモートの Verre ポート",
   "settings.sshToken": "Verre アクセストークン",

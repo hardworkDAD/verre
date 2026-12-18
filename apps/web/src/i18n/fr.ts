@@ -310,6 +310,8 @@ export const fr: Record<MessageKey, string> = {
   "settings.sshHost": "Se connecter via SSH",
   "settings.sshHostHint": "Utilisez un hôte SSH de confiance avec un serveur Verre indépendant. Laissez le jeton vide pour la connexion automatique ou collez celui du lien de démarrage. Il ne sera pas enregistré.",
   "settings.sshLoginUnavailable": "Connexion SSH automatique indisponible. Lancez Verre sur Linux avec --ssh-login et le même compte SSH ou collez le jeton de démarrage.",
+  "settings.sshTokenRejected": "Verre a refusé le jeton de démarrage. Vérifiez le jeton de cet hôte.",
+  "settings.sshTokenUnavailable": "Impossible de vérifier le jeton Verre via SSH. Vérifiez la connexion et réessayez.",
   "settings.sshDestination": "Hôte ou alias SSH",
   "settings.sshVerrePort": "Port Verre distant",
   "settings.sshToken": "Jeton d’accès Verre",

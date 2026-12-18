@@ -310,6 +310,8 @@ export const zh: Record<MessageKey, string> = {
   "settings.sshHost": "通过 SSH 连接",
   "settings.sshHostHint": "使用已信任的 SSH 主机和独立运行的 Verre 服务。留空令牌可尝试自动登录，也可粘贴服务启动链接里的令牌。令牌不会保存。",
   "settings.sshLoginUnavailable": "无法通过 SSH 自动登录。请用同一 SSH 账号在远端 Linux 上以 --ssh-login 启动 Verre，或粘贴启动令牌。",
+  "settings.sshTokenRejected": "远端 Verre 拒绝了启动令牌，请核对是否属于当前主机。",
+  "settings.sshTokenUnavailable": "无法通过 SSH 验证 Verre 令牌，请检查连接后重试。",
   "settings.sshDestination": "SSH 主机或别名",
   "settings.sshVerrePort": "远端 Verre 端口",
   "settings.sshToken": "Verre 访问令牌",

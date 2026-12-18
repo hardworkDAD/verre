@@ -114,7 +114,7 @@ impl Target {
     }
 
     pub(crate) async fn ticket(&self) -> Result<String, String> {
-        const UNAVAILABLE: &str = "SSH_LOGIN_UNAVAILABLE";
+        use crate::ssh_auth::AUTO_UNAVAILABLE as UNAVAILABLE;
         timeout(Duration::from_secs(12), async {
             let mut child = self.ticket_command().spawn().map_err(|_| UNAVAILABLE)?;
             let mut output = Vec::new();

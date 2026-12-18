@@ -310,6 +310,8 @@ export const zhHant: Record<MessageKey, string> = {
   "settings.sshHost": "透過 SSH 連線",
   "settings.sshHostHint": "使用已信任的 SSH 主機和獨立執行的 Verre 服務。權杖留空可嘗試自動登入，也可貼上服務啟動連結中的權杖。權杖不會儲存。",
   "settings.sshLoginUnavailable": "無法透過 SSH 自動登入。請用同一 SSH 帳號在遠端 Linux 上以 --ssh-login 啟動 Verre，或貼上啟動權杖。",
+  "settings.sshTokenRejected": "遠端 Verre 拒絕了啟動權杖，請確認它是否屬於目前的主機。",
+  "settings.sshTokenUnavailable": "無法透過 SSH 驗證 Verre 權杖，請檢查連線後重試。",
   "settings.sshDestination": "SSH 主機或別名",
   "settings.sshVerrePort": "遠端 Verre 連接埠",
   "settings.sshToken": "Verre 存取權杖",

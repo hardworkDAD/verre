@@ -115,7 +115,7 @@ pub async fn open_host(window: WebviewWindow, address: String) -> Result<(), Str
     }
     let origin = url.origin().ascii_serialization();
     let label = host_window_label("host", &origin);
-    open_host_window(window.app_handle(), &label, &origin, url)?;
+    open_host_window(window.app_handle(), &label, &origin, url, None)?;
     Ok(())
 }
 
@@ -149,18 +149,19 @@ pub async fn open_ssh_host(
     if let Some(existing) = app.get_webview_window(&label) {
         return focus_host(&existing);
     }
-    let token = if token.is_empty() {
-        target.ticket().await?
-    } else {
-        token.to_owned()
+    let std::net::SocketAddr::V4(address) = address else {
+        return Err("Expected an IPv4 SSH listener".into());
     };
+    let manual = (!token.is_empty()).then_some(token);
+    let forwarding = target.clone();
+    let task = TunnelTask(tokio::spawn(super::ssh::serve(listener, forwarding)).abort_handle());
+    let session = super::ssh_auth::sign_in(address, manual, || target.ticket()).await?;
     if let Some(existing) = app.get_webview_window(&label) {
         return focus_host(&existing);
     }
-    let url = Url::parse(&format!("http://{address}/#token={token}"))
+    let url = Url::parse(&format!("http://{address}/"))
         .map_err(|_| "Could not open the SSH host window".to_owned())?;
-    let task = TunnelTask(tokio::spawn(super::ssh::serve(listener, target)).abort_handle());
-    let remote = open_host_window(app, &label, &format!("SSH · {host}"), url)?;
+    let remote = open_host_window(app, &label, &format!("SSH · {host}"), url, Some(&session))?;
     remote.on_window_event(move |event| {
         if matches!(event, tauri::WindowEvent::Destroyed) {
             task.stop();
@@ -198,6 +199,7 @@ fn open_host_window(
     label: &str,
     title: &str,
     url: Url,
+    session: Option<&str>,
 ) -> Result<WebviewWindow, String> {
     if let Some(existing) = app.get_webview_window(label) {
         focus_host(&existing)?;
@@ -209,6 +211,14 @@ fn open_host_window(
         .inner_size(1100.0, 780.0)
         .min_inner_size(480.0, 520.0)
         .center();
+    let builder = if let Some(session) = session {
+        builder.initialization_script(super::ssh_auth::seed_session_script(
+            &origin.ascii_serialization(),
+            session,
+        ))
+    } else {
+        builder
+    };
     #[cfg(target_os = "windows")]
     let builder = builder.additional_browser_args(super::BROWSER_ARGS);
     #[cfg(not(target_os = "macos"))]

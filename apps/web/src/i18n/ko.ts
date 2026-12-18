@@ -310,6 +310,8 @@ export const ko: Record<MessageKey, string> = {
   "settings.sshHost": "SSH로 연결",
   "settings.sshHostHint": "신뢰할 수 있는 SSH 호스트와 별도로 실행 중인 Verre 서버를 사용하세요. 자동 로그인은 토큰을 비워 두거나, 시작 링크의 토큰을 붙여 넣으세요. 토큰은 저장되지 않습니다.",
   "settings.sshLoginUnavailable": "SSH 자동 로그인에 실패했습니다. 같은 SSH 계정으로 원격 Linux에서 Verre를 --ssh-login 옵션으로 실행하거나 시작 토큰을 붙여 넣으세요.",
+  "settings.sshTokenRejected": "Verre가 시작 토큰을 거부했습니다. 이 호스트의 토큰인지 확인하세요.",
+  "settings.sshTokenUnavailable": "SSH를 통해 Verre 토큰을 확인할 수 없습니다. 연결을 확인하고 다시 시도하세요.",
   "settings.sshDestination": "SSH 호스트 또는 별칭",
   "settings.sshVerrePort": "원격 Verre 포트",
   "settings.sshToken": "Verre 액세스 토큰",

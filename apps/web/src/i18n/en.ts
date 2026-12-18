@@ -308,6 +308,8 @@ export const en = {
   "settings.sshHost": "Connect over SSH",
   "settings.sshHostHint": "Use a trusted SSH host with Verre running separately. Leave the token blank for automatic sign-in, or paste the token from the server’s startup link. It is not saved.",
   "settings.sshLoginUnavailable": "Automatic SSH sign-in was unavailable. Start the remote Linux server with --ssh-login using the SSH account, or paste the startup token.",
+  "settings.sshTokenRejected": "The Verre startup token was rejected. Check the token for this host.",
+  "settings.sshTokenUnavailable": "Could not verify the Verre token over SSH. Check the connection and try again.",
   "settings.sshDestination": "SSH host or alias",
   "settings.sshVerrePort": "Remote Verre port",
   "settings.sshToken": "Verre access token",

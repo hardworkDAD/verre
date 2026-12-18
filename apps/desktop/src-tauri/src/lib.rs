@@ -3,6 +3,7 @@ mod core;
 mod files;
 mod fonts;
 mod ssh;
+mod ssh_auth;
 mod ssh_config;
 mod updater;
 

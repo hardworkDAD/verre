@@ -310,6 +310,8 @@ export const es: Record<MessageKey, string> = {
   "settings.sshHost": "Conectar por SSH",
   "settings.sshHostHint": "Usa un host SSH de confianza con Verre ejecutándose por separado. Deja el token vacío para iniciar sesión automáticamente o pega el token del enlace de inicio. No se guardará.",
   "settings.sshLoginUnavailable": "El inicio automático por SSH no está disponible. Inicia Verre en Linux con --ssh-login y la misma cuenta SSH, o pega el token de inicio.",
+  "settings.sshTokenRejected": "Verre rechazó el token de inicio. Comprueba el token de este host.",
+  "settings.sshTokenUnavailable": "No se pudo verificar el token de Verre por SSH. Revisa la conexión y vuelve a intentarlo.",
   "settings.sshDestination": "Host o alias SSH",
   "settings.sshVerrePort": "Puerto remoto de Verre",
   "settings.sshToken": "Token de acceso de Verre",
