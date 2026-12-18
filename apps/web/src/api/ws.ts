@@ -350,6 +350,27 @@ export async function fetchWorkspacePdf(cwd: string, path: string, signal?: Abor
   return response.blob();
 }
 
+/** Only explicit sends call this; clipboard and drag/drop stay in the draft until then. */
+export async function uploadLocalAttachment(file: File): Promise<string> {
+  const session = getSession();
+  if (!session) throw new Error("Sign in before uploading a file");
+  const query = new URLSearchParams({ name: file.name });
+  const response = await fetch(`/api/workspace/attachment?${query}`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { authorization: `Bearer ${session}`, "content-type": "application/octet-stream" },
+    body: file,
+    signal: AbortSignal.timeout(60_000),
+  });
+  if (!response.ok) {
+    const text = await response.text().catch(() => "");
+    throw new Error(text.trim() || `HTTP ${response.status}`);
+  }
+  const result = await response.json() as { path?: unknown };
+  if (typeof result.path !== "string" || !result.path) throw new Error("Invalid upload response");
+  return result.path;
+}
+
 async function authRequest<T>(path: string, init: RequestInit, read: (response: Response) => Promise<T>) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), AUTH_TIMEOUT_MS);
