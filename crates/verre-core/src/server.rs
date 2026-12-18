@@ -37,10 +37,16 @@ use verre_proto::rpc::{ErrorCode, HelloParams, RpcRequest, RpcResponse};
 use crate::{internal, Core};
 
 mod auth;
+#[cfg(target_os = "linux")]
+mod control;
 mod lan;
+#[cfg(target_os = "linux")]
+mod local_socket;
 mod rpc;
 #[cfg(target_os = "linux")]
 mod ssh_login;
+#[cfg(target_os = "linux")]
+pub use control::{read_control_status, ControlStatus};
 #[cfg(target_os = "linux")]
 pub use ssh_login::read_ssh_ticket;
 mod tailscale;
@@ -77,7 +83,9 @@ pub struct Server {
     state: Arc<HttpState>,
     stop: watch::Sender<bool>,
     #[cfg(target_os = "linux")]
-    ssh_login: Option<ssh_login::LoginListener>,
+    ssh_login: Option<local_socket::LocalListener>,
+    #[cfg(target_os = "linux")]
+    local_control: Option<local_socket::LocalListener>,
 }
 
 struct HttpState {
@@ -131,6 +139,8 @@ impl Server {
             stop,
             #[cfg(target_os = "linux")]
             ssh_login: None,
+            #[cfg(target_os = "linux")]
+            local_control: None,
         })
     }
 
@@ -157,6 +167,17 @@ impl Server {
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
+    pub fn enable_local_control(&mut self) -> io::Result<()> {
+        if self.local_control.is_none() {
+            self.local_control = Some(control::bind(
+                self.state.core.home.root(),
+                self.address().port(),
+            )?);
+        }
+        Ok(())
+    }
+
     pub fn enable_remote_proxy(&mut self, origin: &str) -> Result<()> {
         self.state.auth.enable_remote_proxy(origin)
     }
@@ -168,10 +189,14 @@ impl Server {
         let core = self.state.core.clone();
         let state = self.state.clone();
         #[cfg(target_os = "linux")]
-        let mut ssh_tasks = tokio::task::JoinSet::new();
+        let mut local_services = tokio::task::JoinSet::new();
         #[cfg(target_os = "linux")]
         if let Some(listener) = self.ssh_login {
-            ssh_tasks.spawn(ssh_login::serve(listener, state.clone()));
+            local_services.spawn(ssh_login::serve(listener, state.clone()));
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(listener) = self.local_control {
+            local_services.spawn(control::serve(listener, core.clone()));
         }
         let app = Router::new()
             .route("/api/health", get(health))
@@ -207,7 +232,7 @@ impl Server {
         })
         .await;
         #[cfg(target_os = "linux")]
-        ssh_tasks.shutdown().await;
+        local_services.shutdown().await;
         resume.abort();
         let _ = resume.await;
         serve_watch.abort();

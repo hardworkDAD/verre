@@ -1,21 +1,23 @@
 use std::{
     collections::VecDeque,
-    fs, io,
-    os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt},
-    path::{Path, PathBuf},
+    io,
+    path::Path,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::{UnixListener, UnixStream},
+    net::UnixStream,
     time::timeout,
 };
 
 use crate::home::{device_token_hash, equal, secret};
 
-use super::HttpState;
+use super::{
+    local_socket::{self, check_peer, socket_path, LocalListener},
+    HttpState,
+};
 
 const TTL: Duration = Duration::from_secs(60);
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(3);
@@ -48,67 +50,11 @@ impl Tickets {
     }
 }
 
-fn uid() -> u32 {
-    // SAFETY: geteuid has no arguments or memory preconditions.
-    unsafe { libc::geteuid() }
+pub(super) fn bind(root: &Path, port: u16) -> io::Result<LocalListener> {
+    local_socket::bind(root, "ssh", port)
 }
 
-fn socket_path(root: &Path, port: u16) -> io::Result<PathBuf> {
-    let root = root.canonicalize()?;
-    let info = root.metadata()?;
-    if !info.is_dir() || info.uid() != uid() || info.mode() & 0o077 != 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "SSH login requires a private Verre data directory",
-        ));
-    }
-    Ok(root.join(format!("ssh-{port}.sock")))
-}
-
-fn check_peer(stream: &UnixStream) -> io::Result<()> {
-    if stream.peer_cred()?.uid() != uid() {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "SSH login requires the Verre service's Linux user",
-        ));
-    }
-    Ok(())
-}
-
-pub(super) struct LoginListener {
-    listener: UnixListener,
-    path: PathBuf,
-}
-
-impl Drop for LoginListener {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
-    }
-}
-
-pub(super) fn bind(root: &Path, port: u16) -> io::Result<LoginListener> {
-    let path = socket_path(root, port)?;
-    // The running core holds the data directory lock, so only a stale socket can be here.
-    match fs::symlink_metadata(&path) {
-        Ok(meta) if meta.file_type().is_socket() && meta.uid() == uid() => fs::remove_file(&path)?,
-        Ok(_) => {
-            return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                "SSH login socket path is occupied",
-            ))
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error),
-    }
-    let listener = LoginListener {
-        listener: UnixListener::bind(&path)?,
-        path,
-    };
-    fs::set_permissions(&listener.path, fs::Permissions::from_mode(0o600))?;
-    Ok(listener)
-}
-
-pub(super) async fn serve(listener: LoginListener, state: Arc<HttpState>) {
+pub(super) async fn serve(listener: LocalListener, state: Arc<HttpState>) {
     while let Ok((mut stream, _)) = listener.listener.accept().await {
         if check_peer(&stream).is_err() {
             continue;
@@ -127,7 +73,7 @@ pub async fn read_ssh_ticket(port: u16) -> io::Result<String> {
 
 async fn read_ticket(root: &Path, port: u16) -> io::Result<String> {
     timeout(SOCKET_TIMEOUT, async move {
-        let stream = UnixStream::connect(socket_path(root, port)?).await?;
+        let stream = UnixStream::connect(socket_path(root, "ssh", port)?).await?;
         check_peer(&stream)?;
         let mut ticket = String::new();
         stream.take(69).read_to_string(&mut ticket).await?;
@@ -146,6 +92,7 @@ async fn read_ticket(root: &Path, port: u16) -> io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{fs, os::unix::fs::MetadataExt};
 
     #[test]
     fn tickets_are_bound_to_the_issuer_and_expire_after_one_minute() {
@@ -225,7 +172,7 @@ mod tests {
         let port = server.address().port();
 
         assert!(read_ticket(&dir, port).await.is_err());
-        let path = socket_path(&dir, port).unwrap();
+        let path = socket_path(&dir, "ssh", port).unwrap();
         fs::write(&path, "not a socket").unwrap();
         assert_eq!(
             server.enable_ssh_login().unwrap_err().kind(),

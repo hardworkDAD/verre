@@ -27,6 +27,15 @@ enum Command {
         #[cfg(target_os = "linux")]
         #[arg(long)]
         ssh_login: bool,
+        /// Enable the same-user local control socket for read-only session status.
+        #[cfg(target_os = "linux")]
+        #[arg(long)]
+        local_control: bool,
+    },
+    #[cfg(target_os = "linux")]
+    Control {
+        #[command(subcommand)]
+        command: ControlCommand,
     },
     #[cfg(target_os = "linux")]
     #[command(hide = true)]
@@ -57,6 +66,16 @@ enum Command {
     },
 }
 
+#[cfg(target_os = "linux")]
+#[derive(Subcommand)]
+enum ControlCommand {
+    /// Print the running Verre service's current session status as JSON.
+    Status {
+        #[arg(long, default_value_t = 47600, value_parser = clap::value_parser!(u16).range(1..))]
+        port: u16,
+    },
+}
+
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 #[tokio::main]
@@ -82,6 +101,17 @@ async fn run(cli: Cli) -> Result<()> {
         stdout.lock().write_all(ticket.as_bytes())?;
         return Ok(());
     }
+    #[cfg(target_os = "linux")]
+    if let Command::Control {
+        command: ControlCommand::Status { port },
+    } = cli.command
+    {
+        let status = verre_core::server::read_control_status(port).await.map_err(|error| {
+            std::io::Error::new(error.kind(), format!("Could not read Verre status on port {port}. Check --local-control, the service account and VERRE_HOME: {error}"))
+        })?;
+        println!("{}", serde_json::to_string_pretty(&status)?);
+        return Ok(());
+    }
     let home = Home::discover()?;
     let registry = Registry::from_settings(&home.settings())?;
     let core = Core::new(home, registry);
@@ -92,12 +122,20 @@ async fn run(cli: Cli) -> Result<()> {
             remote_url,
             #[cfg(target_os = "linux")]
             ssh_login,
+            #[cfg(target_os = "linux")]
+            local_control,
         } => {
             let mut server = Server::bind(core, port).await?;
             #[cfg(target_os = "linux")]
             if ssh_login {
                 if let Err(error) = server.enable_ssh_login() {
                     eprintln!("Verre SSH automatic sign-in unavailable: {error}. Manual sign-in remains available.");
+                }
+            }
+            #[cfg(target_os = "linux")]
+            if local_control {
+                if let Err(error) = server.enable_local_control() {
+                    eprintln!("Verre local control unavailable: {error}. Continuing without local control.");
                 }
             }
             if let Some(origin) = remote_url {
@@ -114,7 +152,9 @@ async fn run(cli: Cli) -> Result<()> {
             return Ok(());
         }
         #[cfg(target_os = "linux")]
-        Command::SshTicket { .. } => unreachable!("handled before opening Verre storage"),
+        Command::SshTicket { .. } | Command::Control { .. } => {
+            unreachable!("handled before opening Verre storage")
+        }
         Command::Agents => {
             println!("{:<16} {:<12} {:<12} PATH", "AGENT", "STATUS", "VERSION");
             for agent in core.agents(false).await {
