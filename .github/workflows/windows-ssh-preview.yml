@@ -57,6 +57,7 @@ jobs:
             if ($install.ExitCode -ne 0 -or !(Test-Path -LiteralPath $app -PathType Leaf) -or !(Test-Path -LiteralPath $uninstaller -PathType Leaf)) {
               throw 'Windows preview installation failed'
             }
+            & ./.github/scripts/smoke-windows-caption.ps1 -App $app -TestHome (Join-Path $env:RUNNER_TEMP 'verre-ssh-preview-home')
           } finally {
             if ($uninstaller -and (Test-Path -LiteralPath $uninstaller)) {
               $uninstall = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
@@ -64,12 +65,12 @@ jobs:
             }
           }
           New-Item -ItemType Directory -Path 'dist-preview' | Out-Null
-          $name = 'Verre-SSH-Preview-2c9c61f-Windows-x64-setup.exe'
+          $name = 'Verre-SSH-Preview-f31b8c0-Windows-x64-setup.exe'
           $output = Join-Path 'dist-preview' $name
           Copy-Item -LiteralPath $files[0].FullName -Destination $output
           $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $output).Hash.ToLowerInvariant()
           "$hash  $name" | Set-Content -Encoding ascii -LiteralPath 'dist-preview/SHA256SUMS.txt'
-          "Verre source: 2c9c61fdada969db3fef567deff43c6a06b28d03" | Set-Content -Encoding ascii -LiteralPath 'dist-preview/BUILD.txt'
+          "Verre source: f31b8c093a84f1c69b470b95bf31d6cea370d342" | Set-Content -Encoding ascii -LiteralPath 'dist-preview/BUILD.txt'
       - name: Upload Windows preview artifact
         uses: actions/upload-artifact@v6
         with:
