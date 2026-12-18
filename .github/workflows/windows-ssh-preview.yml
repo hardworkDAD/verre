@@ -8,7 +8,60 @@ permissions:
   contents: read
 
 jobs:
+  linux-cli:
+    name: Linux payload - ${{ matrix.arch }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, arch: x64, target: x86_64-unknown-linux-musl }
+          - { os: ubuntu-24.04-arm, arch: arm64, target: aarch64-unknown-linux-musl }
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+          run_install: false
+      - name: Test setup safety and build the web frontend
+        run: |
+          bash .github/scripts/smoke-ssh-install.sh
+          pnpm --dir apps/web install --frozen-lockfile
+          pnpm --dir apps/web build
+      - name: Build the static Linux CLI
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          CC_aarch64_unknown_linux_musl: musl-gcc
+          TARGET: ${{ matrix.target }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+          cargo build --locked --release -p verre-cli --features claude,codex,acp,antigravity-store --target "$TARGET"
+          binary="target/$TARGET/release/verre"
+          "$binary" --version
+          "$binary" serve --help | grep -F -- --ssh-login
+          mkdir -p dist-payload
+          cp "$binary" "dist-payload/verre-linux-$ARCH"
+          (cd dist-payload && sha256sum "verre-linux-$ARCH" > "verre-linux-$ARCH.sha256")
+      - uses: actions/upload-artifact@v6
+        with:
+          name: verre-linux-payload-${{ matrix.arch }}
+          path: dist-payload/
+          if-no-files-found: error
+          retention-days: 14
+
   windows-x64:
+    needs: linux-cli
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -27,6 +80,80 @@ jobs:
         run: |
           pnpm --dir apps/web install --frozen-lockfile
           pnpm --dir apps/web build
+      - uses: actions/download-artifact@v6
+        with:
+          pattern: verre-linux-payload-*
+          path: apps/desktop/src-tauri/ssh-payloads
+          merge-multiple: true
+      - name: Verify both Linux payloads before bundling
+        working-directory: apps/desktop/src-tauri/ssh-payloads
+        shell: pwsh
+        run: |
+          foreach ($arch in @('x64', 'arm64')) {
+            $file = "verre-linux-$arch"
+            $expected = ((Get-Content -Raw -LiteralPath "$file.sha256") -split '\s+')[0]
+            $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant()
+            if ($expected -notmatch '^[a-fA-F0-9]{64}
+        working-directory: apps/desktop
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $config = Join-Path $env:RUNNER_TEMP 'verre-ssh-preview.json'
+          @{
+            productName = 'Verre SSH Preview'
+            identifier = 'io.github.hardworkdad.verre.sshpreview'
+            bundle = @{
+              createUpdaterArtifacts = $false
+              resources = @('ssh-payloads/verre-linux-x64', 'ssh-payloads/verre-linux-arm64')
+              windows = @{ nsis = @{ installMode = 'currentUser' } }
+            }
+          } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $config
+          pnpm dlx @tauri-apps/cli@2.12.6 build --bundles nsis --config $config
+          if ($LASTEXITCODE -ne 0) { throw 'Tauri build failed' }
+      - name: Verify installer and create SHA-256 manifest
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = @(Get-ChildItem -LiteralPath 'target/release/bundle/nsis' -Filter '*.exe' -File)
+          if ($files.Count -ne 1) { throw 'Expected exactly one NSIS installer' }
+          $installDir = Join-Path $env:RUNNER_TEMP 'verre-ssh-preview-smoke'
+          try {
+            $install = Start-Process -FilePath $files[0].FullName -ArgumentList "/S", "/NS", "/D=$installDir" -Wait -PassThru
+            $app = Join-Path $installDir 'verre-desktop.exe'
+            $uninstaller = Join-Path $installDir 'uninstall.exe'
+            if ($install.ExitCode -ne 0 -or !(Test-Path -LiteralPath $app -PathType Leaf) -or !(Test-Path -LiteralPath $uninstaller -PathType Leaf)) {
+              throw 'Windows preview installation failed'
+            }
+            foreach ($arch in @('x64', 'arm64')) {
+              $file = Join-Path $installDir "ssh-payloads\verre-linux-$arch"
+              $expected = [Environment]::GetEnvironmentVariable("VERRE_SSH_LINUX_$($arch.ToUpperInvariant())_SHA256")
+              $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant()
+              if ($actual -ne $expected) { throw "Installed Linux payload failed verification: $arch" }
+            }
+            & ./.github/scripts/smoke-windows-caption.ps1 -App $app -TestHome (Join-Path $env:RUNNER_TEMP 'verre-ssh-preview-home')
+          } finally {
+            if ($uninstaller -and (Test-Path -LiteralPath $uninstaller)) {
+              $uninstall = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
+              if ($uninstall.ExitCode -ne 0 -or (Test-Path -LiteralPath $app)) { throw 'Windows preview uninstall failed' }
+            }
+          }
+          New-Item -ItemType Directory -Path 'dist-preview' | Out-Null
+          $name = 'Verre-SSH-Preview-93b02b7-Windows-x64-setup.exe'
+          $output = Join-Path 'dist-preview' $name
+          Copy-Item -LiteralPath $files[0].FullName -Destination $output
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $output).Hash.ToLowerInvariant()
+          "$hash  $name" | Set-Content -Encoding ascii -LiteralPath 'dist-preview/SHA256SUMS.txt'
+          "Verre source: 93b02b7326c07d85a8f1ff1c22c64c07ffbd20a7" | Set-Content -Encoding ascii -LiteralPath 'dist-preview/BUILD.txt'
+      - name: Upload Windows preview artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: verre-ssh-preview-windows-x64
+          path: dist-preview/
+          if-no-files-found: error
+          retention-days: 14
+ -or $expected -ne $actual) { throw "Invalid Linux payload checksum: $file" }
+            "VERRE_SSH_LINUX_$($arch.ToUpperInvariant())_SHA256=$actual" >> $env:GITHUB_ENV
+          }
       - name: Build isolated unsigned NSIS preview
         working-directory: apps/desktop
         shell: pwsh
@@ -65,12 +192,12 @@ jobs:
             }
           }
           New-Item -ItemType Directory -Path 'dist-preview' | Out-Null
-          $name = 'Verre-SSH-Preview-f31b8c0-Windows-x64-setup.exe'
+          $name = 'Verre-SSH-Preview-93b02b7-Windows-x64-setup.exe'
           $output = Join-Path 'dist-preview' $name
           Copy-Item -LiteralPath $files[0].FullName -Destination $output
           $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $output).Hash.ToLowerInvariant()
           "$hash  $name" | Set-Content -Encoding ascii -LiteralPath 'dist-preview/SHA256SUMS.txt'
-          "Verre source: f31b8c093a84f1c69b470b95bf31d6cea370d342" | Set-Content -Encoding ascii -LiteralPath 'dist-preview/BUILD.txt'
+          "Verre source: 93b02b7326c07d85a8f1ff1c22c64c07ffbd20a7" | Set-Content -Encoding ascii -LiteralPath 'dist-preview/BUILD.txt'
       - name: Upload Windows preview artifact
         uses: actions/upload-artifact@v6
         with:

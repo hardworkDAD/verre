@@ -1269,6 +1269,8 @@ function HostConnection() {
 
 function SshHostConnection() {
   const t = useT();
+  const { sshInstall } = useDesktopChrome();
+  const [setupHost, setSetupHost] = useState<SshHost | null>(null);
   const [recent, setRecent] = useState(loadSshHosts);
   const [aliases, setAliases] = useState<string[] | null>([]);
   const [destination, setDestination] = useState("");
@@ -1290,6 +1292,7 @@ function SshHostConnection() {
   }, []);
 
   const changeDestination = (value: string) => {
+    setSetupHost(null);
     setDestination(value);
     setToken("");
   };
@@ -1298,21 +1301,32 @@ function SshHostConnection() {
     setPort(String(host.verrePort));
     tokenInput.current?.focus();
   };
-  const connect = async () => {
+  const connect = async (install = false) => {
     if (busy) return;
     const host = normalizeSshHost(destination, Number(port));
-    if (!host) {
+    if (!host || (install && (!setupHost || sshHostKey(setupHost) !== sshHostKey(host)))) {
       toast.error(t("settings.sshHostInvalid"));
       return;
     }
     setBusy(true);
     try {
-      await window.__TAURI_INTERNALS__!.invoke!("open_ssh_host", { ...host, token: token.trim() });
+      if (install) await window.__TAURI_INTERNALS__!.invoke!("install_ssh_host", { ...host });
+      await window.__TAURI_INTERNALS__!.invoke!("open_ssh_host", { ...host, token: install ? "" : token.trim() });
+      setSetupHost(null);
       setRecent(saveSshHosts([host, ...recent]));
       setToken("");
     } catch (error) {
       const message = errorMessage(error);
-      const label = message === "SSH_LOGIN_UNAVAILABLE" ? t("settings.sshLoginUnavailable")
+      if (message === "SSH_VERRE_PORT_CLOSED") {
+        if (sshInstall) setSetupHost(host);
+        toast.error(t("settings.sshPortClosed", { port: host.verrePort }));
+        return;
+      }
+      const label = message === "SSH_INSTALL_USER_SERVICE" ? t("settings.sshSetupUserService")
+        : message === "SSH_INSTALL_EXISTS" ? t("settings.sshSetupExists")
+        : message === "SSH_INSTALL_ALREADY_RUNNING" ? t("settings.sshSetupRunning")
+        : message.startsWith("SSH_INSTALL_") ? t("settings.sshSetupFailed")
+        : message === "SSH_LOGIN_UNAVAILABLE" ? t("settings.sshLoginUnavailable")
         : message === "SSH_TOKEN_REJECTED" ? t("settings.sshTokenRejected")
         : message === "SSH_TOKEN_UNAVAILABLE" ? t("settings.sshTokenUnavailable")
         : message;
@@ -1376,6 +1390,7 @@ function SshHostConnection() {
               value={port}
               onChange={(event) => {
                 setPort(event.target.value);
+                setSetupHost(null);
                 setToken("");
               }}
             />
@@ -1398,6 +1413,14 @@ function SshHostConnection() {
               {t("settings.connectHost")}
             </Button>
           </div>
+          {setupHost && sshInstall && (
+            <div className="grid gap-2 rounded-lg border border-border p-3">
+              <p className="text-xs text-muted-foreground">{t("settings.sshSetupHint", { host: sshHostKey(setupHost) })}</p>
+              <Button type="button" size="sm" className="w-fit" disabled={busy} onClick={() => void connect(true)}>
+                {t("settings.sshSetupAction")}
+              </Button>
+            </div>
+          )}
         </form>
         {recent.map((host) => (
           <Row key={sshHostKey(host)} label={<span className="break-all font-mono text-xs">{sshHostKey(host)}</span>}>

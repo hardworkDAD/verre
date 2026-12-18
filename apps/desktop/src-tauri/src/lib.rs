@@ -5,6 +5,7 @@ mod fonts;
 mod ssh;
 mod ssh_auth;
 mod ssh_config;
+mod ssh_install;
 mod updater;
 
 use std::error::Error;
@@ -103,6 +104,7 @@ pub fn run() -> Result<()> {
             files::save_download,
             files::open_host,
             files::open_ssh_host,
+            ssh_install::install_ssh_host,
             ssh_config::list_ssh_aliases,
             files::desktop_recovery,
             list_font_families,
@@ -289,9 +291,10 @@ fn core_window(
     let (platform, chrome) = (std::env::consts::OS, "native");
 
     let embedded_core = handle.embedded_core.strong_count() > 0;
+    let ssh_install = ssh_install::available();
     let window = builder
         .initialization_script(format!(
-            r#"window.__VERRE_DESKTOP__ = {{ platform: "{platform}", chrome: "{chrome}", maximized: false, fullscreen: false, embeddedCore: {embedded_core} }};"#
+            r#"window.__VERRE_DESKTOP__ = {{ platform: "{platform}", chrome: "{chrome}", maximized: false, fullscreen: false, embeddedCore: {embedded_core}, sshInstall: {ssh_install} }};"#
         ))
         .on_navigation({
             let app = app.clone();

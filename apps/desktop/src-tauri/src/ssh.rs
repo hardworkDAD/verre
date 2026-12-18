@@ -101,15 +101,50 @@ impl Target {
         command
     }
 
-    fn ticket_command(&self) -> Command {
+    pub(crate) fn remote_command(&self, script: &str) -> Command {
         let mut command = self.base_command();
         command
             .args(["-o", "ClearAllForwardings=yes", "-o", "RemoteCommand=none"])
             .arg(&self.destination)
-            .args(["verre", "ssh-ticket", "--port"])
-            .arg(self.verre_port.to_string())
-            .stdin(Stdio::null())
-            .stderr(Stdio::null());
+            .arg(script);
+        command
+    }
+
+    pub(crate) async fn run_setup_probe(&self) -> Result<String, String> {
+        let output = timeout(Duration::from_secs(12), async {
+            let mut child = self
+                .remote_command("exec uname -sm")
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()?;
+            let mut result = Vec::new();
+            child
+                .stdout
+                .take()
+                .expect("piped")
+                .take(128)
+                .read_to_end(&mut result)
+                .await?;
+            if result.len() >= 128 || !child.wait().await?.success() {
+                return Err(io::Error::other("Invalid setup probe response"));
+            }
+            String::from_utf8(result)
+                .map(|value| value.trim().to_owned())
+                .map_err(io::Error::other)
+        })
+        .await;
+        output
+            .map_err(|_| "SSH_INSTALL_FAILED".to_owned())?
+            .map_err(|_| "SSH_INSTALL_FAILED".to_owned())
+    }
+
+    fn ticket_command(&self) -> Command {
+        let port = self.verre_port;
+        let script = format!(
+            r#"verre ssh-ticket --port {port} 2>/dev/null || {{ base="$HOME/.local/share/verre-desktop-managed/v1"; [ -x "$base/verre" ] && VERRE_HOME="$base/state" exec "$base/verre" ssh-ticket --port {port}; }}"#
+        );
+        let mut command = self.remote_command(&script);
+        command.stdin(Stdio::null()).stderr(Stdio::null());
         command
     }
 
@@ -191,7 +226,12 @@ impl Target {
             .filter(|ch| !ch.is_control() || *ch == '\n')
             .take(500)
             .collect();
-        if reason.trim().is_empty() {
+        if reason.lines().any(|line| {
+            let normalized = line.to_ascii_lowercase();
+            normalized.contains("open failed: connect failed: connection refused")
+        }) {
+            Err("SSH_VERRE_PORT_CLOSED".into())
+        } else if reason.trim().is_empty() {
             Err("The remote port did not respond as a Verre server".into())
         } else {
             Err(format!(

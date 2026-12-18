@@ -12,13 +12,14 @@ export interface DesktopChromeState {
   /** macOS full screen, where the traffic lights leave the title strip. */
   fullscreen: boolean;
   embeddedCore: boolean;
+  sshInstall: boolean;
   /** The desktop window is hidden in the tray, which the WebView may not report as hidden. */
   hidden: boolean;
 }
 
 declare global {
   interface Window {
-    __VERRE_DESKTOP__?: { platform?: string; chrome?: string; maximized?: boolean; fullscreen?: boolean; embeddedCore?: boolean };
+    __VERRE_DESKTOP__?: { platform?: string; chrome?: string; maximized?: boolean; fullscreen?: boolean; embeddedCore?: boolean; sshInstall?: boolean };
     __TAURI_INTERNALS__?: {
       invoke?: (cmd: string, args?: Record<string, unknown> | ArrayBuffer) => Promise<unknown>;
       transformCallback?: (callback: (event: { payload: unknown }) => void, once?: boolean) => number;
@@ -26,7 +27,7 @@ declare global {
   }
 }
 
-const WEB: DesktopChromeState = { platform: "web", chrome: "web", maximized: false, fullscreen: false, embeddedCore: false, hidden: false };
+const WEB: DesktopChromeState = { platform: "web", chrome: "web", maximized: false, fullscreen: false, embeddedCore: false, sshInstall: false, hidden: false };
 
 function detect(): DesktopChromeState {
   const injected = window.__VERRE_DESKTOP__;
@@ -39,6 +40,7 @@ function detect(): DesktopChromeState {
       maximized: injected.maximized === true,
       fullscreen: injected.fullscreen === true,
       embeddedCore: injected.embeddedCore === true,
+      sshInstall: injected.sshInstall === true,
       hidden: false,
     };
   }
