@@ -11,7 +11,7 @@ use std::error::Error;
 use std::ffi::OsStr;
 #[cfg(not(target_os = "macos"))]
 use std::path::PathBuf;
-#[cfg(any(target_os = "windows", target_os = "macos"))]
+#[cfg(target_os = "macos")]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
@@ -275,11 +275,7 @@ fn core_window(
         builder
     };
     #[cfg(target_os = "windows")]
-    let (builder, platform, chrome) = (
-        builder.decorations(false).shadow(true).transparent(false),
-        "windows",
-        "custom",
-    );
+    let (platform, chrome) = ("windows", "native");
     #[cfg(target_os = "macos")]
     let (builder, platform, chrome) = (
         builder
@@ -319,7 +315,7 @@ fn core_window(
         })
         .build()?;
     watch_window_close(&window, handle.embedded_core.clone());
-    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    #[cfg(target_os = "macos")]
     watch_window_state(&window);
     #[cfg(target_os = "windows")]
     allow_loopback_microphone(&window, allowed_mic_origin);
@@ -452,7 +448,10 @@ fn window_builder<'app>(
         builder.incognito(true)
     }
     #[cfg(target_os = "windows")]
-    let builder = builder.additional_browser_args(BROWSER_ARGS);
+    // The OS handles moving, resizing, snapping, and caption buttons independently of WebView2.
+    let builder = builder
+        .decorations(true)
+        .additional_browser_args(BROWSER_ARGS);
     #[cfg(not(target_os = "macos"))]
     {
         if let Some(data) = webview_data_dir(app, tag) {
@@ -629,26 +628,18 @@ fn allow_loopback_microphone(window: &WebviewWindow, allowed_origin: String) {
     });
 }
 
-/// Tells the page about the window state its title bar depends on: maximized on Windows (the
-/// caption button glyph), full screen on macOS (the traffic lights leave the title strip).
-#[cfg(any(target_os = "windows", target_os = "macos"))]
+/// Full-screen macOS windows move the native traffic lights out of the integrated title bar.
+#[cfg(target_os = "macos")]
 fn watch_window_state(window: &WebviewWindow) {
-    #[cfg(target_os = "windows")]
-    let (field, read): (&str, fn(&WebviewWindow) -> bool) =
-        ("maximized", |window| window.is_maximized().unwrap_or(false));
-    #[cfg(target_os = "macos")]
-    let (field, read): (&str, fn(&WebviewWindow) -> bool) = ("fullscreen", |window| {
-        window.is_fullscreen().unwrap_or(false)
-    });
     let last = AtomicBool::new(false);
     let target = window.clone();
     window.on_window_event(move |event| {
         if matches!(event, WindowEvent::Resized(_) | WindowEvent::Moved(_)) {
-            let current = read(&target);
+            let current = target.is_fullscreen().unwrap_or(false);
             if last.swap(current, Ordering::Relaxed) != current {
                 let _ = target.eval(format!(
-                    r#"if (window.__VERRE_DESKTOP__) {{ window.__VERRE_DESKTOP__.{field} = {current}; }}
-window.dispatchEvent(new CustomEvent("verre:window-state", {{ detail: {{ {field}: {current} }} }}));"#
+                    r#"if (window.__VERRE_DESKTOP__) {{ window.__VERRE_DESKTOP__.fullscreen = {current}; }}
+window.dispatchEvent(new CustomEvent("verre:window-state", {{ detail: {{ fullscreen: {current} }} }}));"#
                 ));
             }
         }
