@@ -43,6 +43,8 @@ pub struct Core {
     /// Why the index on disk could not open, so the one in use lives in memory.
     index_error: Option<String>,
     pub(crate) sessions: Sessions,
+    #[cfg(target_os = "linux")]
+    pub(crate) handoff_capture: crate::sessions::handoff::Capture,
     pub(crate) history_edits: tokio::sync::RwLock<()>,
     /// Bumped whenever a native rename, archive, or delete updates the store so an in-flight
     /// background scan does not write a stale snapshot over it.
@@ -122,6 +124,8 @@ impl Core {
             store: Arc::new(store),
             index_error,
             sessions: Sessions::default(),
+            #[cfg(target_os = "linux")]
+            handoff_capture: Default::default(),
             history_edits: tokio::sync::RwLock::default(),
             session_change_gen: AtomicU64::new(0),
             events: broadcast::channel(1024).0,

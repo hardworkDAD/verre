@@ -4,6 +4,8 @@ use clap::{Parser, Subcommand};
 use verre_core::{home::Home, registry::Registry, server::Server, Core};
 use verre_proto::rpc::{AuthenticateParams, SearchParams, ThreadsListParams};
 
+#[cfg(target_os = "linux")]
+mod control;
 mod probe;
 
 #[derive(Parser)]
@@ -31,11 +33,17 @@ enum Command {
         #[cfg(target_os = "linux")]
         #[arg(long)]
         local_control: bool,
+        /// Also let same-user local control clients read a selected result's answer text.
+        #[cfg(target_os = "linux")]
+        #[arg(long, requires = "local_control")]
+        control_results: bool,
     },
     #[cfg(target_os = "linux")]
     Control {
         #[command(subcommand)]
-        command: ControlCommand,
+        command: control::Command,
+        #[arg(long, global = true, default_value_t = 47600, value_parser = clap::value_parser!(u16).range(1..))]
+        port: u16,
     },
     #[cfg(target_os = "linux")]
     #[command(hide = true)]
@@ -66,22 +74,18 @@ enum Command {
     },
 }
 
-#[cfg(target_os = "linux")]
-#[derive(Subcommand)]
-enum ControlCommand {
-    /// Print the running Verre service's current session status as JSON.
-    Status {
-        #[arg(long, default_value_t = 47600, value_parser = clap::value_parser!(u16).range(1..))]
-        port: u16,
-    },
-}
-
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    match run(Cli::parse()).await {
-        Ok(()) => ExitCode::SUCCESS,
+    let cli = Cli::parse();
+    let result = match cli.command {
+        #[cfg(target_os = "linux")]
+        Command::Control { command, port } => control::run(command, port).await,
+        _ => run(cli).await.map(|_| ExitCode::SUCCESS),
+    };
+    match result {
+        Ok(code) => code,
         Err(error) => {
             eprintln!("verre: {error}");
             ExitCode::FAILURE
@@ -101,17 +105,6 @@ async fn run(cli: Cli) -> Result<()> {
         stdout.lock().write_all(ticket.as_bytes())?;
         return Ok(());
     }
-    #[cfg(target_os = "linux")]
-    if let Command::Control {
-        command: ControlCommand::Status { port },
-    } = cli.command
-    {
-        let status = verre_core::server::read_control_status(port).await.map_err(|error| {
-            std::io::Error::new(error.kind(), format!("Could not read Verre status on port {port}. Check --local-control, the service account and VERRE_HOME: {error}"))
-        })?;
-        println!("{}", serde_json::to_string_pretty(&status)?);
-        return Ok(());
-    }
     let home = Home::discover()?;
     let registry = Registry::from_settings(&home.settings())?;
     let core = Core::new(home, registry);
@@ -124,6 +117,8 @@ async fn run(cli: Cli) -> Result<()> {
             ssh_login,
             #[cfg(target_os = "linux")]
             local_control,
+            #[cfg(target_os = "linux")]
+            control_results,
         } => {
             let mut server = Server::bind(core, port).await?;
             #[cfg(target_os = "linux")]
@@ -134,7 +129,12 @@ async fn run(cli: Cli) -> Result<()> {
             }
             #[cfg(target_os = "linux")]
             if local_control {
-                if let Err(error) = server.enable_local_control() {
+                let control = if control_results {
+                    server.enable_local_control_with_results()
+                } else {
+                    server.enable_local_control()
+                };
+                if let Err(error) = control {
                     eprintln!("Verre local control unavailable: {error}. Continuing without local control.");
                 }
             }

@@ -2,15 +2,23 @@ use std::{io, path::Path, sync::Arc, time::Duration};
 
 use serde::{Deserialize, Serialize};
 use tokio::{
-    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
-    net::UnixStream,
+    io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
+    task::JoinSet,
     time::timeout,
 };
 use verre_proto::ThreadStatus;
 
-use crate::{home::Home, Core};
+use crate::Core;
+mod client;
+mod wire;
 
-use super::local_socket::{self, check_peer, socket_path, LocalListener};
+pub use client::{
+    control_get, control_read, control_wait, read_control_status, WaitOutcome, WaitResult,
+};
+
+use wire::{invalid, respond, Request, Response, MAX_REQUEST_BYTES};
+
+use super::local_socket::{self, check_peer, LocalListener};
 
 const VERSION: u8 = 1;
 const STATUS_REQUEST: &[u8] = b"verre-control/1 status\n";
@@ -79,144 +87,52 @@ pub(super) fn bind(root: &Path, port: u16) -> io::Result<LocalListener> {
     local_socket::bind(root, "control", port)
 }
 
-pub(super) async fn serve(listener: LocalListener, core: Arc<Core>) {
-    while let Ok((mut stream, _)) = listener.listener.accept().await {
-        if check_peer(&stream).is_err() {
-            continue;
+pub(super) async fn serve(listener: LocalListener, core: Arc<Core>, allow_results: bool) {
+    let mut clients = JoinSet::new();
+    loop {
+        tokio::select! {
+            _ = clients.join_next(), if !clients.is_empty() => {},
+            connection = listener.listener.accept(), if clients.len() < 16 => {
+                let Ok((mut stream, _)) = connection else { break };
+                if check_peer(&stream).is_ok() {
+                    let core = core.clone();
+                    clients.spawn(async move { let _ = timeout(SOCKET_TIMEOUT, handle(&mut stream, &core, allow_results)).await; });
+                }
+            }
         }
-        let _ = timeout(SOCKET_TIMEOUT, handle(&mut stream, &core)).await;
     }
 }
 
-async fn handle<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S, core: &Core) -> io::Result<()> {
-    let mut request = [0; STATUS_REQUEST.len()];
-    stream.read_exact(&mut request).await?;
-    if request.as_slice() != STATUS_REQUEST {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "Unrecognized control request",
-        ));
-    }
-    let mut response = serde_json::to_vec(&snapshot(core))?;
-    if response.len() as u64 >= MAX_RESPONSE_BYTES {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "Control response too large",
-        ));
-    }
-    response.push(b'\n');
-    stream.write_all(&response).await
-}
-
-pub async fn read_control_status(port: u16) -> io::Result<ControlStatus> {
-    let (root, _) = Home::discovery_paths().map_err(io::Error::other)?;
-    timeout(SOCKET_TIMEOUT, async {
-        let mut stream = UnixStream::connect(socket_path(&root, "control", port)?).await?;
-        check_peer(&stream)?;
-        query_status(&mut stream).await
-    })
-    .await
-    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "Verre control request timed out"))?
-}
-
-async fn query_status<S: AsyncRead + AsyncWrite + Unpin>(
+async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
     stream: &mut S,
-) -> io::Result<ControlStatus> {
-    stream.write_all(STATUS_REQUEST).await?;
-    stream.shutdown().await?;
-    let mut bytes = Vec::new();
-    stream
-        .take(MAX_RESPONSE_BYTES + 1)
-        .read_to_end(&mut bytes)
+    core: &Core,
+    allow_results: bool,
+) -> io::Result<()> {
+    let mut line = Vec::new();
+    BufReader::new((&mut *stream).take(MAX_REQUEST_BYTES + 1))
+        .read_until(b'\n', &mut line)
         .await?;
-    if bytes.len() as u64 > MAX_RESPONSE_BYTES {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "Control response too large",
-        ));
+    if line.len() as u64 > MAX_REQUEST_BYTES || line.last() != Some(&b'\n') {
+        return Err(invalid("Invalid local control request frame"));
     }
-    let status: ControlStatus = serde_json::from_slice(&bytes)?;
-    if status.api_version != VERSION {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "Unsupported Verre control version",
-        ));
+    let mut bytes = if line == STATUS_REQUEST {
+        serde_json::to_vec(&snapshot(core))?
+    } else {
+        let result = match serde_json::from_slice::<Request>(&line) {
+            Ok(request) => respond(core, request, allow_results),
+            Err(_) => wire::Reply::Fault(wire::Fault::InvalidRequest),
+        };
+        serde_json::to_vec(&Response {
+            api_version: VERSION,
+            result,
+        })?
+    };
+    if bytes.len() as u64 >= MAX_RESPONSE_BYTES {
+        return Err(invalid("Control response too large"));
     }
-    Ok(status)
+    bytes.push(b'\n');
+    stream.write_all(&bytes).await
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn core_in(directory: &tempfile::TempDir) -> Arc<Core> {
-        let path = directory.path();
-        let home = Home::open(path.join(".verre"), path.to_owned()).unwrap();
-        Core::new(home, crate::registry::Registry::default())
-    }
-
-    #[tokio::test]
-    async fn status_uses_live_core_state_and_excludes_idle_history() {
-        let directory = tempfile::tempdir().unwrap();
-        let core = core_in(&directory);
-        core.sessions
-            .insert_test_status(&core, "running", ThreadStatus::Running);
-        core.sessions
-            .insert_test_status(&core, "idle", ThreadStatus::Idle);
-        core.sessions
-            .insert_test_status(&core, "approval", ThreadStatus::AwaitingInput);
-        let (mut client, mut server) = tokio::io::duplex(2048);
-        let service = tokio::spawn(async move { handle(&mut server, &core).await });
-        let result = query_status(&mut client).await.unwrap();
-        assert_eq!(result.api_version, 1);
-        assert!(!result.truncated);
-        assert_eq!(result.sessions.len(), 2);
-        assert!(result
-            .sessions
-            .iter()
-            .any(|item| item.id == "codex:running" && item.status == ThreadStatus::Running));
-        assert!(result
-            .sessions
-            .iter()
-            .any(|item| item.id == "codex:approval" && item.status == ThreadStatus::AwaitingInput));
-        service.await.unwrap().unwrap();
-    }
-
-    #[tokio::test]
-    async fn unsupported_operation_is_rejected() {
-        let directory = tempfile::tempdir().unwrap();
-        let core = core_in(&directory);
-        let (mut client, mut server) = tokio::io::duplex(2048);
-        let service = tokio::spawn(async move { handle(&mut server, &core).await });
-        client
-            .write_all(&[b'?'; STATUS_REQUEST.len()])
-            .await
-            .unwrap();
-        client.shutdown().await.unwrap();
-        let error = service.await.unwrap().unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
-    }
-
-    #[tokio::test]
-    async fn control_uses_a_private_same_user_socket_when_enabled() {
-        let directory = tempfile::tempdir().unwrap();
-        let core = core_in(&directory);
-        let root = core.home.root().to_owned();
-        let mut service = super::super::Server::bind(core, Some(0)).await.unwrap();
-        let port = service.address().port();
-        let path = socket_path(&root, "control", port).unwrap();
-        assert!(!path.exists());
-        service.enable_local_control().unwrap();
-
-        let (stop, stopped) = tokio::sync::oneshot::channel();
-        let running = tokio::spawn(service.serve(async {
-            let _ = stopped.await;
-        }));
-        let mut stream = UnixStream::connect(&path).await.unwrap();
-        check_peer(&stream).unwrap();
-        assert!(query_status(&mut stream).await.unwrap().sessions.is_empty());
-        stop.send(()).unwrap();
-        running.await.unwrap().unwrap();
-        assert!(!path.exists());
-    }
-}
+mod tests;

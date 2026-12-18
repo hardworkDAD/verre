@@ -46,7 +46,12 @@ mod rpc;
 #[cfg(target_os = "linux")]
 mod ssh_login;
 #[cfg(target_os = "linux")]
-pub use control::{read_control_status, ControlStatus};
+pub use crate::sessions::handoff::{Answer as ControlAnswer, Observation as ControlObservation};
+#[cfg(target_os = "linux")]
+pub use control::{
+    control_get, control_read, control_wait, read_control_status, ControlStatus, WaitOutcome,
+    WaitResult,
+};
 #[cfg(target_os = "linux")]
 pub use ssh_login::read_ssh_ticket;
 mod tailscale;
@@ -85,7 +90,7 @@ pub struct Server {
     #[cfg(target_os = "linux")]
     ssh_login: Option<local_socket::LocalListener>,
     #[cfg(target_os = "linux")]
-    local_control: Option<local_socket::LocalListener>,
+    local_control: Option<(local_socket::LocalListener, bool)>,
 }
 
 struct HttpState {
@@ -169,11 +174,21 @@ impl Server {
 
     #[cfg(target_os = "linux")]
     pub fn enable_local_control(&mut self) -> io::Result<()> {
-        if self.local_control.is_none() {
-            self.local_control = Some(control::bind(
-                self.state.core.home.root(),
-                self.address().port(),
-            )?);
+        self.setup_local_control(false)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn enable_local_control_with_results(&mut self) -> io::Result<()> {
+        self.setup_local_control(true)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn setup_local_control(&mut self, allow_results: bool) -> io::Result<()> {
+        if let Some((_, current)) = &mut self.local_control {
+            *current = allow_results;
+        } else {
+            let listener = control::bind(self.state.core.home.root(), self.address().port())?;
+            self.local_control = Some((listener, allow_results));
         }
         Ok(())
     }
@@ -195,8 +210,9 @@ impl Server {
             local_services.spawn(ssh_login::serve(listener, state.clone()));
         }
         #[cfg(target_os = "linux")]
-        if let Some(listener) = self.local_control {
-            local_services.spawn(control::serve(listener, core.clone()));
+        if let Some((listener, allow_results)) = self.local_control {
+            core.handoff_capture.enable(allow_results);
+            local_services.spawn(control::serve(listener, core.clone(), allow_results));
         }
         let app = Router::new()
             .route("/api/health", get(health))

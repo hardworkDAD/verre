@@ -13,6 +13,7 @@ use verre_proto::{
     *,
 };
 
+#[derive(Default)]
 pub(crate) struct Fake {
     pub starts: AtomicUsize,
     pub cwd: PathBuf,

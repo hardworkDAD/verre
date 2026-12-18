@@ -1,3 +1,6 @@
+#[cfg(target_os = "linux")]
+pub(crate) mod handoff;
+
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     path::Path,
@@ -91,6 +94,8 @@ struct Timeline {
     native_children: HashMap<String, Vec<String>>,
     native_user_ids: HashMap<String, String>,
     confirmed_turn_ends: HashSet<String>,
+    #[cfg(target_os = "linux")]
+    handoff: handoff::HandoffLog,
     index_dirty: bool,
     /// Set when the agent could not replay the thread's past messages, so the items hold only
     /// what happened since it was opened. The index keeps what it held before and files these
@@ -1117,6 +1122,10 @@ impl Thread {
                     state.cancel_pending(&core, |item| {
                         item.turn_id.is_none() || item.turn_id == draft.turn_id
                     });
+                }
+                #[cfg(target_os = "linux")]
+                if let Some(text) = core.handoff_capture.results() {
+                    state.capture_handoff(&draft, text);
                 }
                 Some(state.item(draft))
             }
@@ -2220,6 +2229,8 @@ impl Timeline {
             native_children: HashMap::new(),
             native_user_ids: HashMap::new(),
             confirmed_turn_ends: HashSet::new(),
+            #[cfg(target_os = "linux")]
+            handoff: Default::default(),
             index_dirty: false,
             history_part: None,
             options_live: false,
@@ -2340,6 +2351,10 @@ impl Timeline {
         self.native_children.clear();
         self.native_user_ids.clear();
         self.confirmed_turn_ends.clear();
+        #[cfg(target_os = "linux")]
+        {
+            self.handoff = Default::default();
+        }
         self.usage = ThreadUsage::default();
         self.status = ThreadStatus::Idle;
         self.session_items = false;

@@ -54,10 +54,15 @@ off if you do not want Verre login available to SSH users of the service
 account. SSH users limited to port forwarding cannot request a ticket.
 
 Linux `verre serve --local-control` enables a separate private Unix socket for
-`verre control status`. It checks the Linux user of each peer and exposes only
-bounded session status metadata (no messages, prompts, paths, credentials, or
-command execution). It is off by default and is not exposed by the Verre web API
-or its desktop SSH tunnel. Its initialization failure does not stop Verre.
+status and completion metadata. It checks the Linux user of each peer. Metadata
+cannot return prompts, answers, logs, paths or credentials. The separate
+`--control-results` flag also lets **any process with same-user socket access**
+read a bounded assistant answer by thread and completion ID. That text is
+user data and can contain secrets: do not enable this flag for a status-only
+consumer. Neither mode can run commands, change a session or approve a request.
+The socket is off by default, not exposed by the web API or desktop SSH tunnel,
+and its initialization failure does not stop Verre. See [the exact scope and
+retention](docs/local-control.md).
 
 ## Local data & raw wire logs (`~/.verre`)
 

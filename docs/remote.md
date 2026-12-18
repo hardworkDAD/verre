@@ -83,6 +83,10 @@ Verre opens a separate desktop window using the same conversation UI as the host
 
 If the network drops while the window is open, Verre reconnects to the same local listener, which opens a fresh SSH stream. The chat resyncs with the remote core; it does not automatically resend an unconfirmed prompt. Closing the window closes its local tunnel only. To return after closing the app, select the saved host and the original conversation. If you are using manual sign-in, re-enter the token. Stopping or rebooting the remote host is different: ongoing work is not guaranteed to survive a remote service restart.
 
+For a read-only handoff on the Linux host itself, see [local control and
+result handoff](local-control.md). Its opt-in permissions are independent of
+desktop SSH login; running a waiter never owns or keeps an Agent task alive.
+
 ## Managing a headless host
 
 A browser on the host's own loopback address counts as the computer running Verre, so an SSH tunnel to the port given to `verre serve --port` gives a laptop the host-only actions as well:

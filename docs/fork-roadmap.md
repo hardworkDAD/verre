@@ -37,10 +37,12 @@ queries the already running service without opening its database or starting
 another Agent. No control operation can write or execute anything in this
 milestone.
 
-Next, define typed operations for inspecting a selected result and waiting for
-completion. Add task submission and cancellation only with explicit grants and
-tests. A Skill should describe those operations, not add a privileged route
-around them or inject itself into existing Agent sessions.
+The [local control contract](local-control.md) now adds explicit completion
+references, bounded waiting, and opt-in reading of one selected answer. The
+[optional Skill](skills/verre-handoff/SKILL.md) documents them without injecting
+anything. These are resident observations, not durable jobs. Next, add durable
+receipts and recovery semantics before submission, cancellation, or any write
+grant. Keep status-only deployments unable to read text.
 
 ## 3. Add a small, durable task runner
 
