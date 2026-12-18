@@ -497,6 +497,11 @@ impl Session for FakeSession {
         Ok(())
     }
 
+    async fn stop_background_tasks(&self) -> Result<()> {
+        self.event(SessionEvent::BackgroundTasks(false));
+        Ok(())
+    }
+
     async fn set_option(&self, _: &str, value: &str) -> Result<Vec<ConfigOption>> {
         Ok(vec![model(value)])
     }
@@ -542,6 +547,11 @@ impl Session for FakeSession {
     }
 
     async fn side_question(&self, question: &str) -> Result<String> {
+        match question {
+            "fixture: report background tasks" => self.event(SessionEvent::BackgroundTasks(true)),
+            "fixture: hold request slot" => return std::future::pending().await,
+            _ => {}
+        }
         Ok(format!("Side answer: {question}"))
     }
 

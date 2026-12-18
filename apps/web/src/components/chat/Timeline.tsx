@@ -1,5 +1,5 @@
 import { ArrowDownIcon, LayersIcon } from "lucide-react";
-import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ThreadTurn } from "~/api/bindings/ThreadTurn";
 import type { ContentBlock, Item, ItemOf, RewindFilesResult } from "~/api/types";
 import { type MessageKey, type Translate, useT } from "~/i18n";
@@ -12,10 +12,9 @@ import { Button } from "../ui/button";
 import { Dialog, DialogDescription, DialogPopup, DialogTitle } from "../ui/overlay";
 import { Spinner } from "../ui/primitives";
 import { ThreadCwdContext, UnobservedCallsContext } from "./threadContext";
-import { AnswerFooter, AgentMessage, NoticeRow, PlanCard, Reasoning, RequestItem, ToolCallRow, TurnEnd, UserMessage } from "./Items";
+import { AnswerFooter, AgentMessage, NoticeRow, PlanCard, Reasoning, RequestItem, ToolCallRow, TurnEnd, UserMessage, toolTitle } from "./Items";
 import { SelectionActions } from "./SelectionActions";
 import { answerMarkdown } from "./math";
-import { diffStats } from "./ToolDetails";
 import {
   type FollowMode,
   type VisibleAnchor,
@@ -339,58 +338,8 @@ function plural(t: Translate, n: number, one: MessageKey, many: MessageKey) {
   return n === 1 ? t(one) : t(many, { n });
 }
 
-function workSummary(items: Item[], t: Translate): ReactNode[] {
-  const tools = items.filter((item): item is ItemOf<"tool_call"> => item.type === "tool_call");
-  const count = (kinds: string[]) => tools.filter((tool) => kinds.includes(tool.kind)).length;
-  const read = count(["read", "search"]);
-  const edits = tools.filter((tool) => ["edit", "delete", "move"].includes(tool.kind));
-  const commands = count(["execute"]);
-  const web = count(["fetch", "mcp"]);
-  let additions = 0;
-  let deletions = 0;
-  for (const tool of edits) {
-    const stats = diffStats(tool.content);
-    additions += stats.additions;
-    deletions += stats.deletions;
-  }
-  const parts: ReactNode[] = [plural(t, items.length, "group.workedOne", "group.worked")];
-  const failure = failureSummary(items, t);
-  if (failure) parts.push(failure);
-  if (read) parts.push(plural(t, read, "group.readOne", "group.read"));
-  if (edits.length)
-    parts.push(
-      <span key="edits">
-        {plural(t, edits.length, "group.editedOne", "group.edited")}
-        {additions + deletions > 0 ? (
-          <span className="ms-1 font-mono text-xs tabular-nums">
-            (<span className="text-diff-addition-foreground">+{additions}</span>{" "}
-            <span className="text-diff-deletion-foreground">−{deletions}</span>)
-          </span>
-        ) : null}
-      </span>,
-    );
-  if (commands) parts.push(plural(t, commands, "group.ranOne", "group.ran"));
-  if (web) parts.push(plural(t, web, "group.webOne", "group.web"));
-  return parts;
-}
-
-function failedCount(items: Item[]) {
-  return items.filter((item) => item.type === "tool_call" && item.status === "failed").length;
-}
-
-/** The icon keeps a failure visible even where a narrow row truncates the count. */
-function groupIcon(failed: number) {
-  return <LayersIcon className={cn("size-4", failed > 0 && "text-error")} />;
-}
-
-function failureSummary(items: Item[], t: Translate): ReactNode {
-  const failed = failedCount(items);
-  if (!failed) return null;
-  return (
-    <span key="failed" className="text-destructive-foreground">
-      {plural(t, failed, "group.failedOne", "group.failed")}
-    </span>
-  );
+function isCommand(item: Item): item is ItemOf<"tool_call"> {
+  return item.type === "tool_call" && item.kind === "execute";
 }
 
 function GroupItems({ items, threadId }: { items: Item[]; threadId: string }) {
@@ -409,72 +358,93 @@ function GroupItems({ items, threadId }: { items: Item[]; threadId: string }) {
   );
 }
 
-function WorkGroup({ items, live, threadId }: { items: Item[]; live: boolean; threadId: string }) {
+function WorkGroup({
+  items,
+  live,
+  working,
+  threadId,
+}: {
+  items: Item[];
+  live: boolean;
+  working: boolean;
+  threadId: string;
+}) {
   const t = useT();
   const [open, setOpen] = useState(false);
+  const [showOther, setShowOther] = useState(false);
+  const latest = items.at(-1)!;
+  const inline = isCommand(latest) && (live || items.length === 1) ? latest : null;
+  const history = inline ? items.slice(0, -1) : items;
+  const commands = history.filter(isCommand);
+  const mixed = commands.length > 0 && commands.length < history.length;
+
   useFindReveal(
-    (itemId) => items.some((item, index) => item.id === itemId && (!live || index < items.length - 1)),
+    (itemId) => history.some((item) => item.id === itemId),
     () => setOpen(true),
   );
-  if (items.length === 1 && items[0]!.type !== "agent_message") {
-    return (
-      <div data-item-id={items[0]!.id}>
-        <ItemView item={items[0]!} threadId={threadId} />
-      </div>
-    );
-  }
+  useFindReveal(
+    (itemId) => mixed && history.some((item) => item.id === itemId && !isCommand(item)),
+    () => setShowOther(true),
+  );
 
-  if (live) {
-    const done = items.slice(0, -1);
-    const current = items.at(-1)!;
-    const failure = failureSummary(done, t);
-    return (
-      <div data-work-group="live">
+  const failed = history.filter((item) => item.type === "tool_call" && item.status === "failed").length;
+  const lastCommand = commands.at(-1);
+  const label = lastCommand ? t("group.commands") : t("group.details");
+  return (
+    <div data-work-group={live ? "live" : "done"}>
+      {history.length > 0 ? (
         <WorkLogRow
-          icon={groupIcon(failedCount(done))}
+          icon={
+            live && working && !inline && failed === 0
+              ? <Spinner className="size-3.5" />
+              : <LayersIcon className={cn("size-4", failed > 0 && "text-error")} />
+          }
           expanded={open}
-          onToggle={() => setOpen(!open)}
+          onToggle={() => {
+            if (open) setShowOther(false);
+            setOpen(!open);
+          }}
           label={
             <span className="text-secondary-label">
-              {plural(t, done.length, "group.completedOne", "group.completed")}
-              {failure ? (
+              {label}
+              {lastCommand && !open ? (
                 <>
                   <span className="text-muted-foreground/60"> · </span>
-                  {failure}
+                  <span title={lastCommand.title}>{toolTitle(lastCommand)}</span>
+                </>
+              ) : null}
+              {failed > 0 ? (
+                <>
+                  <span className="text-muted-foreground/60"> · </span>
+                  <span className="text-destructive-foreground">{plural(t, failed, "group.failedOne", "group.failed")}</span>
                 </>
               ) : null}
             </span>
           }
         >
-          {open ? <GroupItems items={done} threadId={threadId} /> : null}
+          {open ? (
+            <>
+              {mixed ? (
+                <Button
+                  size="xs"
+                  variant="ghost-muted"
+                  aria-pressed={showOther}
+                  className="ms-6"
+                  onClick={() => setShowOther(!showOther)}
+                >
+                  {t("group.details")}
+                </Button>
+              ) : null}
+              <GroupItems items={!mixed || showOther ? history : commands} threadId={threadId} />
+            </>
+          ) : null}
         </WorkLogRow>
-        <div data-item-id={current.id}>
-          <ItemView item={current} threadId={threadId} />
+      ) : null}
+      {inline ? (
+        <div data-item-id={inline.id}>
+          <ItemView item={inline} threadId={threadId} />
         </div>
-      </div>
-    );
-  }
-
-  const parts = workSummary(items, t);
-  return (
-    <div data-work-group="done">
-      <WorkLogRow
-        icon={groupIcon(failedCount(items))}
-        expanded={open}
-        onToggle={() => setOpen(!open)}
-        label={
-          <span className="text-secondary-label">
-            {parts.map((part, index) => (
-              <Fragment key={index}>
-                {index > 0 ? <span className="text-muted-foreground/60"> · </span> : null}
-                {part}
-              </Fragment>
-            ))}
-          </span>
-        }
-      >
-        {open ? <GroupItems items={items} threadId={threadId} /> : null}
-      </WorkLogRow>
+      ) : null}
     </div>
   );
 }
@@ -557,7 +527,8 @@ function TimelineRows({ rows, model, items, threadId }: { rows: Segment[]; model
     };
   }, [items]);
 
-  const showWorkingRow = working && !hasVisibleLive && rows.at(-1) === model.segments.at(-1);
+  const showWorkingRow = working && !hasVisibleLive && rows.at(-1) === model.segments.at(-1) &&
+    !rows.some((row) => row.kind === "group" && row.live && !isCommand(row.items.at(-1)!));
 
   return (
     <ThreadCwdContext value={cwd}>
@@ -571,7 +542,7 @@ function TimelineRows({ rows, model, items, threadId }: { rows: Segment[]; model
                 data-group-items={current.items.map((entry) => entry.id).join("\n")}
                 className={spacing(segments[index - 1], current)}
               >
-                <WorkGroup items={current.items} live={current.live} threadId={threadId} />
+                <WorkGroup items={current.items} live={current.live} working={working} threadId={threadId} />
               </div>
             );
           }

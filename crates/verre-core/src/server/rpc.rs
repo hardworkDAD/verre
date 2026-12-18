@@ -376,8 +376,11 @@ async fn call(
             output(ThreadQueueCancelResult { cancelled })
         }
         "threads.interrupt" => {
-            let params: ThreadIdParams = parse(params)?;
-            core.thread(&params.thread_id).await?.interrupt().await?;
+            let params: ThreadInterruptParams = parse(params)?;
+            core.thread(&params.thread_id)
+                .await?
+                .interrupt(params.background_only.unwrap_or(false))
+                .await?;
             empty()
         }
         "threads.prepareOptions" => {

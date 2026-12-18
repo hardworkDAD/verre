@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, HashMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     path::PathBuf,
     sync::{Arc, Mutex, Weak},
     time::Duration,
@@ -50,6 +50,76 @@ struct State {
     commands: Vec<SlashCommand>,
     usage: ThreadUsage,
     has_native_title: bool,
+    background: BackgroundTasks,
+}
+
+#[derive(Default)]
+struct BackgroundTasks {
+    ids: BTreeSet<String>,
+    /// Snapshot-capable Claude reports membership without inferring it from individual tool rows.
+    snapshot: bool,
+}
+
+impl BackgroundTasks {
+    fn observe(&mut self, row: &Value) {
+        let kind = string(row, "type");
+        if kind == Some("system") && row["subtype"] == "background_tasks_changed" {
+            if let Some(tasks) = row["tasks"].as_array() {
+                self.snapshot = true;
+                self.ids = tasks
+                    .iter()
+                    .filter_map(|task| string(task, "task_id"))
+                    .map(str::to_owned)
+                    .collect();
+            }
+            return;
+        }
+        if self.snapshot {
+            return;
+        }
+        match kind {
+            Some("system") => {
+                let Some(id) = string(row, "task_id") else {
+                    return;
+                };
+                let patch = &row["patch"];
+                match string(row, "subtype") {
+                    Some("task_started") if row["is_backgrounded"] == true => {
+                        self.ids.insert(id.to_owned());
+                    }
+                    Some("task_updated" | "task_notification") => {
+                        let status = string(patch, "status").or_else(|| string(row, "status"));
+                        if matches!(
+                            status,
+                            Some(
+                                "completed" | "success" | "failed" | "error" | "stopped" | "killed"
+                            )
+                        ) || patch["is_backgrounded"] == false
+                        {
+                            self.ids.remove(id);
+                        } else if patch["is_backgrounded"] == true {
+                            self.ids.insert(id.to_owned());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Some("user") if row["isReplay"] != true => {
+                let result = row
+                    .get("tool_use_result")
+                    .or_else(|| row.get("toolUseResult"));
+                let Some(result) = result else { return };
+                let launched =
+                    result["detachedToolCall"] == true || result["status"] == "async_launched";
+                if let Some(id) = string(result, "backgroundTaskId")
+                    .or_else(|| string(result, "agentId").filter(|_| launched))
+                {
+                    self.ids.insert(id.to_owned());
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 struct Permission {
@@ -421,6 +491,12 @@ impl ClaudeSession {
         let mut unsupported = None;
         {
             let mut state = self.state.lock().unwrap();
+            let had_background = !state.background.ids.is_empty();
+            state.background.observe(row);
+            let has_background = !state.background.ids.is_empty();
+            if had_background != has_background {
+                events.push(SessionEvent::BackgroundTasks(has_background));
+            }
             match string(row, "type") {
                 Some("control_response") => {
                     let response = &row["response"];
@@ -603,6 +679,9 @@ impl Session for ClaudeSession {
     async fn interrupt(&self) -> Result<()> {
         {
             let mut state = self.state.lock().unwrap();
+            if state.prompts.is_empty() && state.permissions.is_empty() {
+                return Ok(());
+            }
             state.interrupted = !state.prompts.is_empty();
         }
         if let Err(error) = self
@@ -613,6 +692,39 @@ impl Session for ClaudeSession {
             return Err(error);
         }
         Ok(())
+    }
+
+    async fn stop_background_tasks(&self) -> Result<()> {
+        let tasks = self.state.lock().unwrap().background.ids.clone();
+        let stop = async {
+            let mut first_failure = None;
+            for task in tasks {
+                if !self.state.lock().unwrap().background.ids.contains(&task) {
+                    continue;
+                }
+                if let Err(error) = self
+                    .control(
+                        json!({"subtype":"stop_task","task_id":task}),
+                        Duration::from_secs(3),
+                    )
+                    .await
+                {
+                    // A task can naturally complete while its stop request is on the wire.
+                    if self.state.lock().unwrap().background.ids.contains(&task) {
+                        first_failure.get_or_insert(error);
+                    }
+                }
+            }
+            first_failure.map_or(Ok(()), Err)
+        };
+        tokio::time::timeout(Duration::from_secs(12), stop)
+            .await
+            .map_err(|_| {
+                AgentError::new(
+                    ErrorCode::Busy,
+                    "Still waiting for Claude to stop background tasks",
+                )
+            })?
     }
 
     async fn set_option(&self, option_id: &str, value: &str) -> Result<Vec<ConfigOption>> {
@@ -771,7 +883,8 @@ impl Session for ClaudeSession {
     }
 
     fn background_processes(&self) -> usize {
-        self.process.background_processes()
+        let tasks = self.state.lock().unwrap().background.ids.len();
+        self.process.background_processes().max(tasks)
     }
 }
 
@@ -1420,6 +1533,26 @@ pub(crate) fn add_tokens(left: Option<u64>, right: Option<u64>) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn background_work_is_independent_of_turn_results_and_snapshots_win() {
+        let mut tasks = BackgroundTasks::default();
+        tasks.observe(&json!({"type":"system","subtype":"task_started","task_id":"foreground","is_backgrounded":false}));
+        assert!(tasks.ids.is_empty());
+        tasks.observe(&json!({"type":"system","subtype":"task_updated","task_id":"foreground","patch":{"is_backgrounded":true}}));
+        tasks.observe(&json!({"type":"result","subtype":"success"}));
+        assert!(tasks.ids.contains("foreground"));
+        tasks.observe(&json!({"type":"system","subtype":"task_notification","task_id":"foreground","status":"completed"}));
+        assert!(tasks.ids.is_empty());
+        tasks.observe(&json!({"type":"user","tool_use_result":{"backgroundTaskId":"legacy"}}));
+        assert!(tasks.ids.contains("legacy"));
+        tasks.observe(&json!({"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"current"}]}));
+        assert_eq!(tasks.ids, BTreeSet::from(["current".into()]));
+        tasks.observe(&json!({"type":"user","tool_use_result":{"backgroundTaskId":"stale"}}));
+        assert_eq!(tasks.ids, BTreeSet::from(["current".into()]));
+        tasks.observe(&json!({"type":"system","subtype":"background_tasks_changed","tasks":[]}));
+        assert!(tasks.ids.is_empty());
+    }
 
     #[test]
     fn rate_limit_reads_every_unified_window() {

@@ -46,6 +46,7 @@ import type { ThreadAcknowledgeFailureParams } from "./bindings/ThreadAcknowledg
 import type { ThreadForkParams } from "./bindings/ThreadForkParams";
 import type { ThreadDeleteParams } from "./bindings/ThreadDeleteParams";
 import type { ThreadDetachParams } from "./bindings/ThreadDetachParams";
+import type { ThreadInterruptParams } from "./bindings/ThreadInterruptParams";
 import type { ThreadIdParams } from "./bindings/ThreadIdParams";
 import type { ThreadTurnsResult } from "./bindings/ThreadTurnsResult";
 import type { ThreadFindParams } from "./bindings/ThreadFindParams";
@@ -110,7 +111,7 @@ export interface Methods {
   "threads.send": [ThreadSendParams, Empty];
   "threads.cancelQueued": [ThreadQueueCancelParams, ThreadQueueCancelResult];
   "threads.fork": [ThreadForkParams, ThreadResult];
-  "threads.interrupt": [ThreadIdParams, Empty];
+  "threads.interrupt": [ThreadInterruptParams, Empty];
   "threads.prepareOptions": [ThreadIdParams, OptionsResult];
   "threads.setOption": [ThreadSetOptionParams, OptionsResult];
   "threads.respond": [ThreadRespondParams, Empty];

@@ -575,6 +575,8 @@ function ThreadComposer({ thread }: { thread: OpenThread }) {
   const bypassMemoryScope = usePrefs((s) => s.bypassMemoryScope);
   const agentName = agent?.name ?? summary.agentId;
   const running = summary.status === "running" || summary.status === "awaiting_input";
+  const backgroundRunning = summary.live && summary.hasBackgroundTasks === true;
+  const [stopPending, setStopPending] = useState(false);
   const [signIn, setSignIn] = useState(false);
   const [loadingOptions, setLoadingOptions] = useState(false);
   const [noOptions, setNoOptions] = useState(false);
@@ -644,8 +646,18 @@ function ThreadComposer({ thread }: { thread: OpenThread }) {
           throw error;
         });
       }}
-      onStop={() => void actions.interrupt(summary.id)}
+      onStop={async () => {
+        if (stopPending) return;
+        setStopPending(true);
+        try {
+          await actions.interrupt(summary.id, !running && backgroundRunning);
+        } finally {
+          setStopPending(false);
+        }
+      }}
       running={running}
+      backgroundRunning={backgroundRunning}
+      stopPending={stopPending}
       midTurnInput={agent?.capabilities.midTurnInput}
       imageInput={agent?.capabilities.imageInput ?? false}
       readOnly={!summary.resumable}

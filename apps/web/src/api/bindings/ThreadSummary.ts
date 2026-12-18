@@ -21,6 +21,10 @@ origin: string | null, status: ThreadStatus,
  */
 live: boolean, 
 /**
+ * The attached agent reports stoppable background work in this thread.
+ */
+hasBackgroundTasks?: boolean, 
+/**
  * Sending a message will continue the native session. False means read-only history.
  */
 resumable: boolean, parent: ThreadParent | null, childCount: number, model: string | null, archived: boolean, 

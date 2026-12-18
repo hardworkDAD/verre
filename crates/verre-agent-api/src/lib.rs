@@ -304,6 +304,7 @@ pub enum SessionEvent {
         delta: String,
     },
     Status(ThreadStatus),
+    BackgroundTasks(bool),
     ToolOutcome {
         call_id: String,
         status: ToolStatus,
@@ -702,6 +703,12 @@ pub trait Session: Send + Sync + 'static {
     }
     async fn send(&self, content: Vec<ContentBlock>) -> Result<()>;
     async fn interrupt(&self) -> Result<()>;
+    async fn stop_background_tasks(&self) -> Result<()> {
+        Err(AgentError::new(
+            ErrorCode::BadRequest,
+            "Agent does not expose background task controls",
+        ))
+    }
     async fn set_option(&self, option_id: &str, value: &str) -> Result<Vec<ConfigOption>>;
     async fn respond(&self, request_id: &str, resolution: RequestResolution) -> Result<()>;
     async fn rewind_files(
