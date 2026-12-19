@@ -564,7 +564,7 @@ fn window_builder<'app>(
     #[cfg(target_os = "windows")]
     let builder = builder
         .decorations(true)
-        .additional_browser_args(BROWSER_ARGS);
+        .additional_browser_args(browser_args());
     #[cfg(not(target_os = "macos"))]
     {
         if let Some(data) = webview_data_dir(app, tag) {
@@ -574,14 +574,26 @@ fn window_builder<'app>(
     }
 }
 
-/// wry's defaults plus a bounded HTTP cache and `--disable-direct-composition`:
-/// the page itself comes from the core so the HTTP cache would otherwise grow with nothing to gain,
-/// and disabling DirectComposition avoids Chromium/WebView2's out-of-process child-HWND swap-chain
-/// white-flash reset on Windows mixed-DPI multi-monitor transitions while keeping GPU rendering
-/// active. Every window sharing a profile needs the same arguments.
 #[cfg(target_os = "windows")]
-pub(crate) const BROWSER_ARGS: &str =
-    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-direct-composition --disk-cache-size=16777216";
+fn browser_args() -> &'static str {
+    // All windows sharing a WebView2 profile must use identical browser arguments.
+    static ARGS: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+    ARGS.get_or_init(|| {
+        let hosting = std::env::var_os("COREWEBVIEW2_FORCED_HOSTING_MODE");
+        browser_args_for_hosting(hosting.as_deref())
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn browser_args_for_hosting(hosting: Option<&OsStr>) -> &'static str {
+    if hosting == Some(OsStr::new("COREWEBVIEW2_HOSTING_MODE_WINDOW_TO_VISUAL")) {
+        // Keep DComp, but avoid color-profile switches and the viewport resize path
+        // that exposed the host background on mixed-DPI Windows 10 displays.
+        "--disable-features=msWebOOUI,msPdfOOUI,DirectCompositionResizeFixes,msSmartScreenProtection --disk-cache-size=16777216 --force-color-profile=srgb"
+    } else {
+        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-direct-composition --disk-cache-size=16777216"
+    }
+}
 
 /// Removes the window profiles of side-by-side builds and `--new-instance` windows that nobody
 /// opened for two weeks. A profile still in use keeps its lock file and is left alone.
@@ -1128,6 +1140,35 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn only_window_to_visual_opts_into_direct_composition() {
+        let visual = Some(OsStr::new("COREWEBVIEW2_HOSTING_MODE_WINDOW_TO_VISUAL"));
+        for mode in [
+            None,
+            Some(OsStr::new("")),
+            Some(OsStr::new("unknown")),
+            visual,
+        ] {
+            let args: Vec<_> = browser_args_for_hosting(mode).split_whitespace().collect();
+            assert!(args.contains(&"--disk-cache-size=16777216"));
+            assert_eq!(
+                args.contains(&"--disable-direct-composition"),
+                mode != visual
+            );
+            assert_eq!(args.contains(&"--force-color-profile=srgb"), mode == visual);
+            let mut disabled = args
+                .iter()
+                .filter_map(|s| s.strip_prefix("--disable-features="));
+            let features: Vec<_> = disabled.next().unwrap().split(',').collect();
+            assert!(disabled.next().is_none());
+            assert_eq!(
+                features.contains(&"DirectCompositionResizeFixes"),
+                mode == visual
+            );
+        }
     }
 
     #[test]

@@ -469,7 +469,7 @@ fn open_host_window(
             .shadow(true)
             .transparent(false)
             .visible(false)
-            .additional_browser_args(super::BROWSER_ARGS)
+            .additional_browser_args(super::browser_args())
             .initialization_script(format!(
                 r#"window.__VERRE_HOST_DESKTOP__ = {{ platform: "windows", chrome: "custom", maximized: false, fullscreen: false, hostTitle: {host_title} }};"#
             ))

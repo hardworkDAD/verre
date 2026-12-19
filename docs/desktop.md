@@ -107,6 +107,23 @@ Useful knobs while developing:
   allows a separate window. Use a different `VERRE_HOME` for each embedded core.
 - Links outside the core's origin open in the system browser.
 
+### Testing DirectComposition on Windows
+
+Quit Verre from the tray first. To try WebView2's Window to Visual hosting with
+DirectComposition on mixed-DPI displays, run from a fresh PowerShell session:
+
+```powershell
+$env:COREWEBVIEW2_FORCED_HOSTING_MODE = 'COREWEBVIEW2_HOSTING_MODE_WINDOW_TO_VISUAL'
+cargo run -p verre-desktop
+```
+
+This experimental path uses sRGB rather than each monitor's color profile and
+opts out of Chromium's `DirectCompositionResizeFixes` while leaving WebView2
+in charge of DPI. Check both directions across the monitor boundary, including
+the first move after a pause, resizing, and maximize/restore. Recheck after
+WebView2 updates because Chromium feature switches can change. Quit Verre and
+launch it normally outside that shell to return to the windowed fallback.
+
 ## Build
 
 From `apps/desktop` (the Tauri CLI finds `src-tauri/` automatically):
