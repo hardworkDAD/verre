@@ -46,7 +46,7 @@ import type { PushStatus } from "~/api/bindings/PushStatus";
 import type { RemoteSetParams } from "~/api/bindings/RemoteSetParams";
 import type { TailscaleStatus } from "~/api/bindings/TailscaleStatus";
 import { htmlLangTag, LOCALE_LABELS, LOCALES, useLang, useT } from "~/i18n";
-import { canOpenRemoteHost, canPickSystemFolder, getLaunchAtLogin, pickSystemFolder, setLaunchAtLogin, useDesktopChrome } from "~/lib/desktopChrome";
+import { canOpenRemoteHost, canPickSystemFolder, getLaunchAtLogin, isLocalDesktopChrome, pickSystemFolder, setLaunchAtLogin, useDesktopChrome } from "~/lib/desktopChrome";
 import { formatBytes, relativeTime, shortVersion } from "~/lib/format";
 import { disablePush, enablePush, pushBlocker } from "~/lib/push";
 import {
@@ -2293,7 +2293,7 @@ function KeyboardSection() {
   const t = useT();
   const sendKey = usePrefs((s) => s.sendKey);
   const changed = usePrefs((s) => Object.keys(s.keybindings).length > 0);
-  const desktop = useDesktopChrome().chrome !== "web";
+  const desktop = isLocalDesktopChrome(useDesktopChrome());
   const mod = isMac ? "⌘" : "Ctrl";
   const sendLabel = (key: SendKey) => t(`settings.sendKey.${key}`, { mod });
   return (

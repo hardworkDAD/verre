@@ -2,7 +2,7 @@ import { Combobox } from "@base-ui/react/combobox";
 import { CheckIcon, ChevronDownIcon, RotateCcwIcon } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";
 import { htmlLangTag, useLang, useT } from "~/i18n";
-import { getDesktopChrome, listSystemFontFamilies } from "~/lib/desktopChrome";
+import { isLocalDesktopChrome, listSystemFontFamilies } from "~/lib/desktopChrome";
 import { isFontFamilyAvailable, isMonospaceFamily } from "~/lib/fonts";
 import { Button } from "../ui/button";
 import { Input } from "../ui/primitives";
@@ -48,7 +48,7 @@ export function FontPicker({
 }) {
   const t = useT();
   const lang = htmlLangTag(useLang());
-  const desktop = getDesktopChrome().chrome !== "web";
+  const desktop = isLocalDesktopChrome();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [families, setFamilies] = useState<string[] | null>(null);

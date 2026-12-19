@@ -7,7 +7,7 @@ import { useT } from "~/i18n";
 import { includeAttachmentReferences } from "~/lib/attachmentReferences";
 import { extractContextTerms } from "~/lib/audioRecorder";
 import { basename, formatTokens } from "~/lib/format";
-import { getDesktopChrome, listenFileDrops, pickSystemFiles } from "~/lib/desktopChrome";
+import { isLocalDesktopChrome, listenFileDrops, pickSystemFiles } from "~/lib/desktopChrome";
 import { sendsMessage } from "~/lib/keyboard";
 import { insertBlock } from "~/lib/quote";
 import { cn } from "~/lib/utils";
@@ -476,7 +476,7 @@ export function Composer(props: ComposerProps) {
   };
 
   const attach = () => {
-    if (getDesktopChrome().chrome === "web") {
+    if (!isLocalDesktopChrome()) {
       fileInputRef.current?.click();
       return;
     }

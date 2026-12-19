@@ -12,7 +12,7 @@ use std::error::Error;
 use std::ffi::OsStr;
 #[cfg(not(target_os = "macos"))]
 use std::path::PathBuf;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
@@ -45,10 +45,15 @@ pub(crate) struct CoreShutdown(pub(crate) Mutex<Option<ShutdownHandle>>);
 
 pub(crate) struct MainTheme(pub(crate) Option<tokio::sync::watch::Receiver<WindowTheme>>);
 
+#[derive(Default, Clone)]
+pub(crate) struct HostWindowEntry {
+    pub(crate) theme: WindowTheme,
+    #[cfg(target_os = "windows")]
+    pub(crate) custom_chrome: bool,
+}
+
 #[derive(Default)]
-pub(crate) struct HostWindowThemes(
-    pub(crate) Mutex<std::collections::HashMap<String, WindowTheme>>,
-);
+pub(crate) struct HostWindows(pub(crate) Mutex<std::collections::HashMap<String, HostWindowEntry>>);
 
 struct LocalOrigin(String);
 
@@ -112,6 +117,7 @@ pub fn run() -> Result<()> {
             files::open_host,
             files::open_ssh_host,
             files::sync_host_window_theme,
+            files::host_window_control,
             ssh_install::install_ssh_host,
             ssh_config::list_ssh_aliases,
             files::desktop_recovery,
@@ -157,7 +163,7 @@ pub fn run() -> Result<()> {
                     app.manage(handle.embedded_core.clone());
                     app.manage(CoreShutdown(Mutex::new(handle.shutdown.take())));
                     app.manage(MainTheme(handle.theme_rx.clone()));
-                    app.manage(HostWindowThemes::default());
+                    app.manage(HostWindows::default());
                     let language_rx = handle.language_rx.clone();
                     let initial_lang = language_rx.as_ref().and_then(|rx| rx.borrow().clone());
                     let lang = resolve_desktop_lang(initial_lang.as_deref());
@@ -278,16 +284,23 @@ fn core_window(
         .as_mut()
         .map(|theme| theme.borrow_and_update().clone())
         .unwrap_or_default();
+    let show_on_start = !autostart::launched_at_login();
+    #[cfg(target_os = "windows")]
+    let (platform, chrome, win10_custom) = if windows_caption::supports_native_caption_tint() {
+        ("windows", "native", false)
+    } else {
+        ("windows", "custom", true)
+    };
+    #[cfg(not(target_os = "windows"))]
+    let win10_custom = false;
     let builder = window_builder(app, WebviewUrl::External(url), tag)
-        .visible(!autostart::launched_at_login())
+        .visible(show_on_start && !win10_custom)
         .theme(native_theme(initial_theme.theme.as_deref()));
     let builder = if let Some(background) = window_background(&initial_theme) {
         builder.background_color(background)
     } else {
         builder
     };
-    #[cfg(target_os = "windows")]
-    let (platform, chrome) = ("windows", "native");
     #[cfg(target_os = "macos")]
     let (builder, platform, chrome) = (
         builder
@@ -333,14 +346,19 @@ fn core_window(
     #[cfg(target_os = "windows")]
     {
         allow_loopback_microphone(&window, allowed_mic_origin);
-        windows_caption::apply(&window, window_background(&initial_theme));
-        if let Some(theme) = handle.theme_rx.clone() {
-            let target = window.clone();
-            window.on_window_event(move |event| {
-                if matches!(event, WindowEvent::ThemeChanged(_)) {
-                    windows_caption::apply(&target, window_background(&theme.borrow()));
-                }
-            });
+        if win10_custom {
+            watch_window_state(&window);
+            windows_caption::install_win10_frameless(&window, show_on_start);
+        } else {
+            windows_caption::apply(&window, window_background(&initial_theme));
+            if let Some(theme) = handle.theme_rx.clone() {
+                let target = window.clone();
+                window.on_window_event(move |event| {
+                    if matches!(event, WindowEvent::ThemeChanged(_)) {
+                        windows_caption::apply(&target, window_background(&theme.borrow()));
+                    }
+                });
+            }
         }
     }
     if let Some(mut theme) = handle.theme_rx {
@@ -663,18 +681,27 @@ fn allow_loopback_microphone(window: &WebviewWindow, allowed_origin: String) {
     });
 }
 
-/// Full-screen macOS windows move the native traffic lights out of the integrated title bar.
-#[cfg(target_os = "macos")]
-fn watch_window_state(window: &WebviewWindow) {
-    let last = AtomicBool::new(false);
+/// Tells the page about window state its integrated title bar depends on: maximized on Windows 10
+/// (the caption button glyph) and full screen on macOS (the traffic lights leave the title strip).
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+pub(crate) fn watch_window_state(window: &WebviewWindow) {
+    #[cfg(target_os = "windows")]
+    let (field, read): (&str, fn(&WebviewWindow) -> bool) =
+        ("maximized", |window| window.is_maximized().unwrap_or(false));
+    #[cfg(target_os = "macos")]
+    let (field, read): (&str, fn(&WebviewWindow) -> bool) = ("fullscreen", |window| {
+        window.is_fullscreen().unwrap_or(false)
+    });
+    let last = AtomicBool::new(read(window));
     let target = window.clone();
     window.on_window_event(move |event| {
         if matches!(event, WindowEvent::Resized(_) | WindowEvent::Moved(_)) {
-            let current = target.is_fullscreen().unwrap_or(false);
+            let current = read(&target);
             if last.swap(current, Ordering::Relaxed) != current {
                 let _ = target.eval(format!(
-                    r#"if (window.__VERRE_DESKTOP__) {{ window.__VERRE_DESKTOP__.fullscreen = {current}; }}
-window.dispatchEvent(new CustomEvent("verre:window-state", {{ detail: {{ fullscreen: {current} }} }}));"#
+                    r#"if (window.__VERRE_DESKTOP__) {{ window.__VERRE_DESKTOP__.{field} = {current}; }}
+if (window.__VERRE_HOST_DESKTOP__) {{ window.__VERRE_HOST_DESKTOP__.{field} = {current}; }}
+window.dispatchEvent(new CustomEvent("verre:window-state", {{ detail: {{ {field}: {current} }} }}));"#
                 ));
             }
         }

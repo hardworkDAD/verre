@@ -33,6 +33,7 @@ import {
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { AppInfo, Project, ThreadSummary } from "~/api/types";
 import { useT } from "~/i18n";
+import { useDesktopChrome } from "~/lib/desktopChrome";
 import { normalizePathKey as normalize, relativeTime } from "~/lib/format";
 import { ariaShortcut, formatShortcut, useBinding } from "~/lib/keyboard";
 import { cn, copyText } from "~/lib/utils";
@@ -1036,6 +1037,7 @@ export function SidebarContent() {
   const drag = useWindowDragProps();
   const chromeClass = useHeaderChromeClass("sidebar");
   const brand = useSidebarBrand();
+  const { hostTitle } = useDesktopChrome();
   const projects = useStore((s) => s.projects);
   const threads = useStore((s) => s.threads);
   const unreadCompleted = useStore((s) => s.unreadCompleted);
@@ -1442,8 +1444,11 @@ export function SidebarContent() {
         <div {...drag} className={cn("flex h-(--workspace-topbar-height) shrink-0 items-center gap-1 ps-4 pe-2", chromeClass)}>
           {brand ? (
             <>
-              <VerreMark className="size-4.5" />
-              <span className="ms-1 flex-1 truncate font-medium text-sm tracking-tight">{t("app.name")}</span>
+              <VerreMark className="size-4.5 shrink-0" />
+              <span className="ms-1 min-w-0 flex-1 truncate font-medium text-sm tracking-tight" title={hostTitle ?? undefined}>
+                {t("app.name")}
+                {hostTitle ? <span className="ms-1.5 font-normal text-xs text-sidebar-muted-foreground">{hostTitle}</span> : null}
+              </span>
             </>
           ) : null}
           <Tip label={sidebarKey ? `${t("sidebar.collapse")} · ${formatShortcut(sidebarKey)}` : t("sidebar.collapse")}>

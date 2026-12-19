@@ -225,15 +225,110 @@ pub fn sync_host_window_theme(
         return Err("Only available in remote host windows".into());
     }
     let parsed = parse_host_window_theme(theme, background)?;
-    if let Some(themes) = window.try_state::<super::HostWindowThemes>() {
-        themes
+    if let Some(windows) = window.try_state::<super::HostWindows>() {
+        windows
             .0
             .lock()
             .unwrap()
-            .insert(label.to_owned(), parsed.clone());
+            .entry(label.to_owned())
+            .or_default()
+            .theme = parsed.clone();
     }
     super::apply_window_theme(&window, &parsed);
     Ok(())
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum HostWindowAction {
+    StartDragging,
+    Minimize,
+    ToggleMaximize,
+    Close,
+    IsMaximized,
+    IsFullscreen,
+    EnableCustomChrome,
+}
+
+fn parse_host_window_action(action: &str) -> Result<HostWindowAction, String> {
+    match action {
+        "start_dragging" => Ok(HostWindowAction::StartDragging),
+        "minimize" => Ok(HostWindowAction::Minimize),
+        "toggle_maximize" => Ok(HostWindowAction::ToggleMaximize),
+        "close" => Ok(HostWindowAction::Close),
+        "is_maximized" => Ok(HostWindowAction::IsMaximized),
+        "is_fullscreen" => Ok(HostWindowAction::IsFullscreen),
+        "enable_custom_chrome" => Ok(HostWindowAction::EnableCustomChrome),
+        _ => Err("Unsupported host window action".into()),
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn enable_host_custom_chrome(window: &WebviewWindow) {
+    let label = window.label().to_owned();
+    let should_install = window
+        .try_state::<super::HostWindows>()
+        .map(|windows| {
+            let mut guard = windows.0.lock().unwrap();
+            let entry = guard.entry(label).or_default();
+            if entry.custom_chrome {
+                false
+            } else {
+                entry.custom_chrome = true;
+                true
+            }
+        })
+        .unwrap_or(true);
+    if should_install {
+        super::watch_window_state(window);
+        super::windows_caption::install_win10_frameless(window, false);
+    }
+}
+
+#[tauri::command]
+pub fn host_window_control(
+    window: WebviewWindow,
+    action: String,
+) -> Result<serde_json::Value, String> {
+    if !is_host_window_label(window.label()) {
+        return Err("Only available in remote host windows".into());
+    }
+    match parse_host_window_action(&action)? {
+        HostWindowAction::StartDragging => {
+            window.start_dragging().map_err(|e| e.to_string())?;
+            Ok(serde_json::Value::Null)
+        }
+        HostWindowAction::Minimize => {
+            window.minimize().map_err(|e| e.to_string())?;
+            Ok(serde_json::Value::Null)
+        }
+        HostWindowAction::ToggleMaximize => {
+            if window.is_maximized().map_err(|e| e.to_string())? {
+                window.unmaximize().map_err(|e| e.to_string())?;
+            } else {
+                window.maximize().map_err(|e| e.to_string())?;
+            }
+            Ok(serde_json::Value::Null)
+        }
+        HostWindowAction::Close => {
+            window.close().map_err(|e| e.to_string())?;
+            Ok(serde_json::Value::Null)
+        }
+        HostWindowAction::IsMaximized => Ok(serde_json::Value::Bool(
+            window.is_maximized().map_err(|e| e.to_string())?,
+        )),
+        HostWindowAction::IsFullscreen => Ok(serde_json::Value::Bool(
+            window.is_fullscreen().map_err(|e| e.to_string())?,
+        )),
+        HostWindowAction::EnableCustomChrome => {
+            #[cfg(target_os = "windows")]
+            if !super::windows_caption::supports_native_caption_tint() {
+                enable_host_custom_chrome(&window);
+            }
+            Ok(serde_json::Value::Bool(
+                window.is_maximized().unwrap_or(false),
+            ))
+        }
+    }
 }
 
 fn is_host_window_label(label: &str) -> bool {
@@ -322,7 +417,19 @@ fn open_host_window(
         builder
     };
     #[cfg(target_os = "windows")]
-    let builder = builder.additional_browser_args(super::BROWSER_ARGS);
+    let builder = {
+        let builder = builder
+            .decorations(true)
+            .additional_browser_args(super::BROWSER_ARGS);
+        if !super::windows_caption::supports_native_caption_tint() {
+            let host_title = serde_json::to_string(title).map_err(|e| e.to_string())?;
+            builder.initialization_script(format!(
+                r#"window.__VERRE_HOST_DESKTOP__ = {{ platform: "windows", chrome: "custom", maximized: false, fullscreen: false, hostTitle: {host_title} }};"#
+            ))
+        } else {
+            builder
+        }
+    };
     #[cfg(not(target_os = "macos"))]
     let builder = {
         let tag = app
@@ -357,12 +464,15 @@ fn open_host_window(
         })
         .build()
         .map_err(|e| e.to_string())?;
-    if let Some(themes) = app.try_state::<super::HostWindowThemes>() {
-        themes
-            .0
-            .lock()
-            .unwrap()
-            .insert(label.to_owned(), initial_theme.clone());
+    if let Some(windows) = app.try_state::<super::HostWindows>() {
+        windows.0.lock().unwrap().insert(
+            label.to_owned(),
+            super::HostWindowEntry {
+                theme: initial_theme.clone(),
+                #[cfg(target_os = "windows")]
+                custom_chrome: false,
+            },
+        );
     }
     super::apply_window_theme(&window, &initial_theme);
     let target = window.clone();
@@ -371,14 +481,21 @@ fn open_host_window(
         #[cfg(target_os = "windows")]
         WindowEvent::ThemeChanged(_) => {
             let current = target
-                .try_state::<super::HostWindowThemes>()
-                .and_then(|themes| themes.0.lock().unwrap().get(&window_label).cloned())
+                .try_state::<super::HostWindows>()
+                .and_then(|windows| {
+                    windows
+                        .0
+                        .lock()
+                        .unwrap()
+                        .get(&window_label)
+                        .map(|entry| entry.theme.clone())
+                })
                 .unwrap_or_default();
             super::windows_caption::apply(&target, super::window_background(&current));
         }
         WindowEvent::Destroyed => {
-            if let Some(themes) = target.try_state::<super::HostWindowThemes>() {
-                themes.0.lock().unwrap().remove(&window_label);
+            if let Some(windows) = target.try_state::<super::HostWindows>() {
+                windows.0.lock().unwrap().remove(&window_label);
             }
         }
         _ => {}
@@ -417,5 +534,39 @@ mod tests {
         assert!(parse_host_window_theme(Some("neon".into()), None).is_err());
         assert!(parse_host_window_theme(None, Some("red".into())).is_err());
         assert!(parse_host_window_theme(None, Some("#12345".into())).is_err());
+    }
+
+    #[test]
+    fn host_window_action_validation_only_allows_self_frame_controls() {
+        assert_eq!(
+            parse_host_window_action("start_dragging").unwrap(),
+            HostWindowAction::StartDragging
+        );
+        assert_eq!(
+            parse_host_window_action("minimize").unwrap(),
+            HostWindowAction::Minimize
+        );
+        assert_eq!(
+            parse_host_window_action("toggle_maximize").unwrap(),
+            HostWindowAction::ToggleMaximize
+        );
+        assert_eq!(
+            parse_host_window_action("close").unwrap(),
+            HostWindowAction::Close
+        );
+        assert_eq!(
+            parse_host_window_action("is_maximized").unwrap(),
+            HostWindowAction::IsMaximized
+        );
+        assert_eq!(
+            parse_host_window_action("is_fullscreen").unwrap(),
+            HostWindowAction::IsFullscreen
+        );
+        assert_eq!(
+            parse_host_window_action("enable_custom_chrome").unwrap(),
+            HostWindowAction::EnableCustomChrome
+        );
+        assert!(parse_host_window_action("open_host").is_err());
+        assert!(parse_host_window_action("").is_err());
     }
 }

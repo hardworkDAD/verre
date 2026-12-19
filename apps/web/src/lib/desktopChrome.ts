@@ -13,6 +13,10 @@ export interface DesktopChromeState {
   fullscreen: boolean;
   embeddedCore: boolean;
   sshInstall: boolean;
+  /** True inside a secondary remote/SSH host window opened by the desktop shell. */
+  hostWindow: boolean;
+  /** Host label displayed in the integrated title bar when a host window hides the OS caption bar. */
+  hostTitle: string | null;
   /** The desktop window is hidden in the tray, which the WebView may not report as hidden. */
   hidden: boolean;
 }
@@ -20,6 +24,7 @@ export interface DesktopChromeState {
 declare global {
   interface Window {
     __VERRE_DESKTOP__?: { platform?: string; chrome?: string; maximized?: boolean; fullscreen?: boolean; embeddedCore?: boolean; sshInstall?: boolean };
+    __VERRE_HOST_DESKTOP__?: { platform?: string; chrome?: string; maximized?: boolean; fullscreen?: boolean; hostTitle?: string };
     __TAURI_INTERNALS__?: {
       invoke?: (cmd: string, args?: Record<string, unknown> | ArrayBuffer) => Promise<unknown>;
       transformCallback?: (callback: (event: { payload: unknown }) => void, once?: boolean) => number;
@@ -27,7 +32,17 @@ declare global {
   }
 }
 
-const WEB: DesktopChromeState = { platform: "web", chrome: "web", maximized: false, fullscreen: false, embeddedCore: false, sshInstall: false, hidden: false };
+const WEB: DesktopChromeState = {
+  platform: "web",
+  chrome: "web",
+  maximized: false,
+  fullscreen: false,
+  embeddedCore: false,
+  sshInstall: false,
+  hostWindow: false,
+  hostTitle: null,
+  hidden: false,
+};
 
 function detect(): DesktopChromeState {
   const injected = window.__VERRE_DESKTOP__;
@@ -41,6 +56,25 @@ function detect(): DesktopChromeState {
       fullscreen: injected.fullscreen === true,
       embeddedCore: injected.embeddedCore === true,
       sshInstall: injected.sshInstall === true,
+      hostWindow: false,
+      hostTitle: null,
+      hidden: false,
+    };
+  }
+  const host = window.__VERRE_HOST_DESKTOP__;
+  if (host) {
+    const platform = host.platform === "windows" || host.platform === "macos" ? host.platform : "linux";
+    const chrome = host.chrome === "custom" || host.chrome === "overlay" ? host.chrome : "native";
+    const title = typeof host.hostTitle === "string" && host.hostTitle.trim() ? host.hostTitle.trim() : null;
+    return {
+      platform,
+      chrome,
+      maximized: host.maximized === true,
+      fullscreen: host.fullscreen === true,
+      embeddedCore: false,
+      sshInstall: false,
+      hostWindow: true,
+      hostTitle: title,
       hidden: false,
     };
   }
@@ -56,6 +90,11 @@ function detect(): DesktopChromeState {
 let state = detect();
 const listeners = new Set<() => void>();
 document.documentElement.dataset.chrome = state.chrome;
+
+/** True only in the primary local Verre desktop window (never in browsers or remote/SSH host windows). */
+export function isLocalDesktopChrome(chrome: DesktopChromeState = state): boolean {
+  return chrome.chrome !== "web" && !chrome.hostWindow;
+}
 
 function setWindowState(patch: Partial<Pick<DesktopChromeState, "maximized" | "fullscreen" | "hidden">>) {
   const next = { ...state, ...patch };
@@ -85,10 +124,19 @@ async function invokeWindow(cmd: string): Promise<unknown> {
   const invoke = window.__TAURI_INTERNALS__?.invoke;
   if (!invoke) return undefined;
   try {
+    if (state.hostWindow) {
+      return await invoke("host_window_control", { action: cmd });
+    }
     return await invoke(`plugin:window|${cmd}`, { label: "main" });
   } catch {
     return undefined;
   }
+}
+
+if (state.hostWindow && state.chrome === "custom") {
+  void invokeWindow("enable_custom_chrome").then((maximized) => {
+    if (typeof maximized === "boolean") setWindowState({ maximized });
+  });
 }
 
 export const startWindowDragging = () => invokeWindow("start_dragging");
@@ -97,7 +145,7 @@ export const toggleMaximizeWindow = () => invokeWindow("toggle_maximize");
 export const closeWindow = () => invokeWindow("close");
 
 export async function setDesktopZoom(factor: number): Promise<boolean> {
-  if (state.chrome === "web") return false;
+  if (!isLocalDesktopChrome()) return false;
   const invoke = window.__TAURI_INTERNALS__?.invoke;
   if (!invoke) return false;
   try {
@@ -112,7 +160,7 @@ export async function setDesktopZoom(factor: number): Promise<boolean> {
 let fontFamilies: Promise<string[]> | null = null;
 
 export function listSystemFontFamilies(): Promise<string[]> {
-  if (state.chrome === "web") return Promise.resolve([]);
+  if (!isLocalDesktopChrome()) return Promise.resolve([]);
   const invoke = window.__TAURI_INTERNALS__?.invoke;
   if (!invoke) return Promise.resolve([]);
   fontFamilies ??= invoke("list_font_families").then(
@@ -127,7 +175,7 @@ export function listSystemFontFamilies(): Promise<string[]> {
 
 /** Whether the desktop app starts in the tray at sign-in; null outside the desktop shell. */
 export async function getLaunchAtLogin(): Promise<boolean | null> {
-  if (state.chrome === "web") return null;
+  if (!isLocalDesktopChrome()) return null;
   const invoke = window.__TAURI_INTERNALS__?.invoke;
   if (!invoke) return null;
   try {
@@ -141,20 +189,20 @@ export async function getLaunchAtLogin(): Promise<boolean | null> {
 /** Returns the state the system reports after the change. */
 export async function setLaunchAtLogin(enabled: boolean): Promise<boolean> {
   const invoke = window.__TAURI_INTERNALS__?.invoke;
-  if (state.chrome === "web" || !invoke) throw new Error("Only available in the desktop app");
+  if (!isLocalDesktopChrome() || !invoke) throw new Error("Only available in the desktop app");
   return (await invoke("set_launch_at_login", { enabled })) === true;
 }
 
 export function canPickSystemFolder() {
-  return state.chrome !== "web" && !!window.__TAURI_INTERNALS__?.invoke;
+  return isLocalDesktopChrome() && !!window.__TAURI_INTERNALS__?.invoke;
 }
 
 export function canOpenRemoteHost() {
-  return state.chrome !== "web" && !!window.__TAURI_INTERNALS__?.invoke;
+  return isLocalDesktopChrome() && !!window.__TAURI_INTERNALS__?.invoke;
 }
 
 export async function pickSystemFolder(defaultPath?: string): Promise<string | null> {
-  if (state.chrome === "web") return null;
+  if (!isLocalDesktopChrome()) return null;
   const invoke = window.__TAURI_INTERNALS__?.invoke;
   if (!invoke) return null;
   try {
@@ -175,7 +223,7 @@ export async function pickSystemFolder(defaultPath?: string): Promise<string | n
 
 /** Absolute paths chosen in the system file dialog. Empty outside the desktop shell. */
 export async function pickSystemFiles(): Promise<string[]> {
-  if (state.chrome === "web") return [];
+  if (!isLocalDesktopChrome()) return [];
   const invoke = window.__TAURI_INTERNALS__?.invoke;
   if (!invoke) return [];
   try {
@@ -194,7 +242,7 @@ export type FileDropEvent = { kind: "over" } | { kind: "leave" } | { kind: "drop
  * events carry no paths there. Returns an unsubscribe function, or null outside the shell.
  */
 export function listenFileDrops(handler: (event: FileDropEvent) => void): (() => void) | null {
-  if (state.chrome === "web") return null;
+  if (!isLocalDesktopChrome()) return null;
   const internals = window.__TAURI_INTERNALS__;
   const invoke = internals?.invoke;
   const transform = internals?.transformCallback;

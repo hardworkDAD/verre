@@ -1,7 +1,7 @@
 import { translate } from "~/i18n";
 import { resolvedLanguage, usePrefs } from "~/state/prefs";
 import { toast } from "~/state/toast";
-import { getDesktopChrome } from "./desktopChrome";
+import { isLocalDesktopChrome } from "./desktopChrome";
 
 function sanitizeFilename(filename: string) {
   const cleaned = filename.trim().replace(/[<>:"/\\|?*\x00-\x1f]+/g, "-").replace(/[. ]+$/, "");
@@ -20,7 +20,7 @@ function sanitizeFilename(filename: string) {
 export async function saveBlob(filename: string, blob: Blob) {
   const name = sanitizeFilename(filename);
   const invoke = window.__TAURI_INTERNALS__?.invoke;
-  if (invoke && getDesktopChrome().platform !== "web") {
+  if (invoke && isLocalDesktopChrome()) {
     const payload = await new Blob([name, "\0", blob]).arrayBuffer();
     if (await invoke("save_download", payload)) {
       toast.success(translate(resolvedLanguage(usePrefs.getState().language), "settings.saved"));

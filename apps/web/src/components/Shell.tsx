@@ -2,7 +2,7 @@ import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { CircleAlertIcon, CircleCheckIcon, InfoIcon, PanelLeftIcon, PanelLeftOpenIcon, WifiOffIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useT } from "~/i18n";
-import { getDesktopChrome } from "~/lib/desktopChrome";
+import { isLocalDesktopChrome } from "~/lib/desktopChrome";
 import { samePath } from "~/lib/format";
 import { binding, type CommandId, formatShortcut, isBareShortcut, matchesShortcut, useBinding } from "~/lib/keyboard";
 import { cn, isMac, overlayOpen } from "~/lib/utils";
@@ -230,7 +230,7 @@ export function Shell() {
         return;
       }
       const mod = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-      if (mod && !event.altKey && getDesktopChrome().chrome !== "web") {
+      if (mod && !event.altKey && isLocalDesktopChrome()) {
         if (event.key === "=" || event.key === "+") {
           event.preventDefault();
           setUiZoom(usePrefs.getState().uiZoom + 0.1);
