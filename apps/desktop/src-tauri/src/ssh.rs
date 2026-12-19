@@ -353,8 +353,11 @@ mod tests {
         assert!(args.iter().any(|arg| *arg == "ClearAllForwardings=yes"));
         assert!(!args.iter().any(|arg| *arg == "-W"));
         assert_eq!(
-            &args[args.len() - 5..],
-            &["me@box", "verre", "ssh-ticket", "--port", "48000"]
+            &args[args.len() - 2..],
+            &[
+                "me@box",
+                r#"verre ssh-ticket --port 48000 2>/dev/null || { base="$HOME/.local/share/verre-desktop-managed/v1"; [ -x "$base/verre" ] && VERRE_HOME="$base/state" exec "$base/verre" ssh-ticket --port 48000; }"#,
+            ]
         );
     }
 

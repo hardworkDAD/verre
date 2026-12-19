@@ -71,17 +71,15 @@ pub(crate) fn apply(window: &WebviewWindow, background: Option<Color>) {
                 std::mem::size_of::<u32>() as u32,
             )
             .is_ok()
-            {
-                if DwmSetWindowAttribute(
+                && DwmSetWindowAttribute(
                     HWND(handle.0),
                     DWMWA_TEXT_COLOR,
                     std::ptr::from_ref(&text).cast(),
                     std::mem::size_of::<u32>() as u32,
                 )
                 .is_ok()
-                {
-                    trace_accepted_color(caption, text);
-                }
+            {
+                trace_accepted_color(caption, text);
             }
         }
     });
