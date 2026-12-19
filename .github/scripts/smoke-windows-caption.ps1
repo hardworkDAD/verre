@@ -14,6 +14,8 @@ using System.Text;
 
 public static class VerreWindowStyle {
     private delegate bool VisitWindow(IntPtr handle, IntPtr data);
+    [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
     [DllImport("user32.dll")]
     private static extern bool EnumWindows(VisitWindow callback, IntPtr data);
     [DllImport("user32.dll")]
@@ -24,7 +26,10 @@ public static class VerreWindowStyle {
     private static extern bool IsWindowVisible(IntPtr handle);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongW", SetLastError = true)]
     public static extern int ReadStyle(IntPtr handle, int index);
-
+    [DllImport("user32.dll")]
+    public static extern bool GetWindowRect(IntPtr handle, out RECT rect);
+    [DllImport("user32.dll")]
+    public static extern bool ClientToScreen(IntPtr handle, ref POINT point);
 
     public static IntPtr FindCaptionedWindow(uint process) {
         IntPtr match = IntPtr.Zero;
@@ -44,11 +49,9 @@ public static class VerreWindowStyle {
 '@
 
 $oldHome = $env:VERRE_HOME
-$oldVerify = $env:VERRE_VERIFY_NATIVE_CAPTION
 $process = $null
 try {
     $env:VERRE_HOME = $TestHome
-    $env:VERRE_VERIFY_NATIVE_CAPTION = "1"
     New-Item -ItemType Directory -Path $TestHome -Force | Out-Null
     '{"prefs":{"local":{"theme":"light","themeId":"parchment","themeBg":"#f5edd8"}}}' |
         Set-Content -Encoding utf8 -LiteralPath (Join-Path $TestHome 'state.json')
@@ -69,20 +72,15 @@ try {
     if (($style -band $required) -ne $required) {
         throw ('Missing native Windows caption or frame: style 0x{0:X8}' -f $style)
     }
-    Write-Host 'Native Windows title bar, system menu and resize frame verified'
-    if ([Environment]::OSVersion.Version.Build -ge 22000) {
-        $trace = Join-Path $TestHome 'windows-caption-check.log'
-        $timer.Restart()
-        $matched = $false
-        do {
-            if (Test-Path -LiteralPath $trace) {
-                $matched = (Get-Content -LiteralPath $trace) -contains '00d8edf5 00000000'
-            }
-            if (!$matched) { Start-Sleep -Milliseconds 250 }
-        } while (!$matched -and $timer.Elapsed.TotalSeconds -lt 10)
-        if (!$matched) { throw 'DWM did not accept the expected parchment caption and text COLORREFs' }
-        Write-Host 'Windows DWM accepted the parchment caption and contrasting text'
+    $windowRect = New-Object VerreWindowStyle+RECT
+    $clientOrigin = New-Object VerreWindowStyle+POINT
+    [void][VerreWindowStyle]::GetWindowRect($handle, [ref]$windowRect)
+    [void][VerreWindowStyle]::ClientToScreen($handle, [ref]$clientOrigin)
+    $topDelta = $clientOrigin.Y - $windowRect.Top
+    if ($topDelta -gt 4) {
+        throw ('Expected integrated frameless top edge (<= 4px), got {0}px' -f $topDelta)
     }
+    Write-Host ('Integrated frameless Windows frame verified (style=0x{0:X8}, topInset={1}px)' -f $style, $topDelta)
 } finally {
     if ($process -and !$process.HasExited) {
         [void]$process.CloseMainWindow()
@@ -92,5 +90,4 @@ try {
         }
     }
     $env:VERRE_HOME = $oldHome
-    $env:VERRE_VERIFY_NATIVE_CAPTION = $oldVerify
 }

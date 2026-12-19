@@ -124,22 +124,20 @@ async function invokeWindow(cmd: string): Promise<unknown> {
   const invoke = window.__TAURI_INTERNALS__?.invoke;
   if (!invoke) return undefined;
   try {
-    if (state.hostWindow) {
-      return await invoke("host_window_control", { action: cmd });
-    }
-    return await invoke(`plugin:window|${cmd}`, { label: "main" });
+    return await invoke("window_control", { action: cmd });
   } catch {
     return undefined;
   }
 }
 
 if (state.hostWindow && state.chrome === "custom") {
-  void invokeWindow("enable_custom_chrome").then((maximized) => {
+  void invokeWindow("ready").then((maximized) => {
     if (typeof maximized === "boolean") setWindowState({ maximized });
   });
 }
 
 export const startWindowDragging = () => invokeWindow("start_dragging");
+export const startWindowResize = (edge: "north" | "north_west" | "north_east") => invokeWindow(`resize_${edge}`);
 export const minimizeWindow = () => invokeWindow("minimize");
 export const toggleMaximizeWindow = () => invokeWindow("toggle_maximize");
 export const closeWindow = () => invokeWindow("close");

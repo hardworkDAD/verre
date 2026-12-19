@@ -6,7 +6,7 @@ mod ssh_config;
 mod ssh_install;
 mod updater;
 #[cfg(target_os = "windows")]
-mod windows_caption;
+mod windows_frame;
 
 use std::error::Error;
 use std::ffi::OsStr;
@@ -45,15 +45,8 @@ pub(crate) struct CoreShutdown(pub(crate) Mutex<Option<ShutdownHandle>>);
 
 pub(crate) struct MainTheme(pub(crate) Option<tokio::sync::watch::Receiver<WindowTheme>>);
 
-#[derive(Default, Clone)]
-pub(crate) struct HostWindowEntry {
-    pub(crate) theme: WindowTheme,
-    #[cfg(target_os = "windows")]
-    pub(crate) custom_chrome: bool,
-}
-
 #[derive(Default)]
-pub(crate) struct HostWindows(pub(crate) Mutex<std::collections::HashMap<String, HostWindowEntry>>);
+pub(crate) struct HostWindows(pub(crate) Mutex<std::collections::HashMap<String, WindowTheme>>);
 
 struct LocalOrigin(String);
 
@@ -117,7 +110,7 @@ pub fn run() -> Result<()> {
             files::open_host,
             files::open_ssh_host,
             files::sync_host_window_theme,
-            files::host_window_control,
+            files::window_control,
             ssh_install::install_ssh_host,
             ssh_config::list_ssh_aliases,
             files::desktop_recovery,
@@ -285,22 +278,20 @@ fn core_window(
         .map(|theme| theme.borrow_and_update().clone())
         .unwrap_or_default();
     let show_on_start = !autostart::launched_at_login();
-    #[cfg(target_os = "windows")]
-    let (platform, chrome, win10_custom) = if windows_caption::supports_native_caption_tint() {
-        ("windows", "native", false)
-    } else {
-        ("windows", "custom", true)
-    };
-    #[cfg(not(target_os = "windows"))]
-    let win10_custom = false;
     let builder = window_builder(app, WebviewUrl::External(url), tag)
-        .visible(show_on_start && !win10_custom)
+        .visible(show_on_start)
         .theme(native_theme(initial_theme.theme.as_deref()));
     let builder = if let Some(background) = window_background(&initial_theme) {
         builder.background_color(background)
     } else {
         builder
     };
+    #[cfg(target_os = "windows")]
+    let (builder, platform, chrome) = (
+        builder.decorations(false).shadow(true).transparent(false),
+        "windows",
+        "custom",
+    );
     #[cfg(target_os = "macos")]
     let (builder, platform, chrome) = (
         builder
@@ -341,24 +332,19 @@ fn core_window(
         })
         .build()?;
     watch_window_close(&window, handle.embedded_core.clone());
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
     watch_window_state(&window);
     #[cfg(target_os = "windows")]
     {
         allow_loopback_microphone(&window, allowed_mic_origin);
-        if win10_custom {
-            watch_window_state(&window);
-            windows_caption::install_win10_frameless(&window, show_on_start);
-        } else {
-            windows_caption::apply(&window, window_background(&initial_theme));
-            if let Some(theme) = handle.theme_rx.clone() {
-                let target = window.clone();
-                window.on_window_event(move |event| {
-                    if matches!(event, WindowEvent::ThemeChanged(_)) {
-                        windows_caption::apply(&target, window_background(&theme.borrow()));
-                    }
-                });
-            }
+        windows_frame::install(&window);
+        if let Some(theme) = handle.theme_rx.clone() {
+            let target = window.clone();
+            window.on_window_event(move |event| {
+                if matches!(event, WindowEvent::ThemeChanged(_)) {
+                    let _ = target.set_background_color(window_background(&theme.borrow()));
+                }
+            });
         }
     }
     if let Some(mut theme) = handle.theme_rx {
@@ -374,8 +360,6 @@ fn core_window(
                 };
                 let _ = window.set_theme(mapped);
                 let _ = window.set_background_color(background);
-                #[cfg(target_os = "windows")]
-                windows_caption::apply(&window, background);
             }
         });
     }
@@ -434,8 +418,6 @@ pub(crate) fn apply_window_theme(window: &WebviewWindow, theme: &WindowTheme) {
     let background = window_background(theme);
     let _ = window.set_theme(mapped);
     let _ = window.set_background_color(background);
-    #[cfg(target_os = "windows")]
-    windows_caption::apply(window, background);
 }
 
 fn parse_hex_color(hex: &str) -> Option<Color> {
@@ -452,10 +434,23 @@ pub(crate) fn window_background(theme: &WindowTheme) -> Option<Color> {
         .background
         .as_deref()
         .and_then(parse_hex_color)
-        .or(match theme.theme.as_deref() {
+        .or_else(|| match theme.theme.as_deref() {
             Some("dark") => Some(Color(10, 10, 10, 255)),
             Some("light") => Some(Color(252, 252, 252, 255)),
-            _ => None,
+            _ => {
+                #[cfg(target_os = "windows")]
+                {
+                    if windows_frame::system_prefers_dark() {
+                        Some(Color(10, 10, 10, 255))
+                    } else {
+                        Some(Color(252, 252, 252, 255))
+                    }
+                }
+                #[cfg(not(target_os = "windows"))]
+                {
+                    None
+                }
+            }
         })
 }
 
@@ -486,22 +481,51 @@ fn error_window(
     Ok(window)
 }
 
+fn clamp_window_size_to_work_area(
+    preferred: (f64, f64),
+    min: (f64, f64),
+    work_area: Option<(f64, f64)>,
+) -> (f64, f64) {
+    let Some((work_w, work_h)) = work_area else {
+        return preferred;
+    };
+    let width = preferred.0.min((work_w * 0.88).floor()).max(min.0);
+    let height = preferred.1.min((work_h * 0.86).floor()).max(min.1);
+    (width, height)
+}
+
+pub(crate) fn fit_initial_size(
+    app: &AppHandle,
+    preferred: (f64, f64),
+    min: (f64, f64),
+) -> (f64, f64) {
+    let work_area = app.primary_monitor().ok().flatten().map(|monitor| {
+        let logical = monitor
+            .work_area()
+            .size
+            .to_logical::<f64>(monitor.scale_factor());
+        (logical.width, logical.height)
+    });
+    clamp_window_size_to_work_area(preferred, min, work_area)
+}
+
 fn window_builder<'app>(
     app: &'app AppHandle,
     url: WebviewUrl,
     tag: Option<&str>,
 ) -> WebviewWindowBuilder<'app, Wry, AppHandle> {
+    let min = (760.0, 480.0);
+    let (width, height) = fit_initial_size(app, (1240.0, 780.0), min);
     let builder = WebviewWindowBuilder::new(app, MAIN_WINDOW, url)
         .title(instance_title("Verre", tag))
-        .inner_size(1280.0, 820.0)
-        .min_inner_size(900.0, 600.0)
+        .inner_size(width, height)
+        .min_inner_size(min.0, min.1)
         .center();
     #[cfg(target_os = "macos")]
     {
         builder.incognito(true)
     }
     #[cfg(target_os = "windows")]
-    // The OS handles moving, resizing, snapping, and caption buttons independently of WebView2.
     let builder = builder
         .decorations(true)
         .additional_browser_args(BROWSER_ARGS);
@@ -681,13 +705,14 @@ fn allow_loopback_microphone(window: &WebviewWindow, allowed_origin: String) {
     });
 }
 
-/// Tells the page about window state its integrated title bar depends on: maximized on Windows 10
-/// (the caption button glyph) and full screen on macOS (the traffic lights leave the title strip).
+/// Tells the page about window state its integrated title bar depends on: maximized on Windows
+/// (the caption button glyph and top resize strip) and full screen on macOS (the traffic lights
+/// leave the title strip).
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 pub(crate) fn watch_window_state(window: &WebviewWindow) {
     #[cfg(target_os = "windows")]
     let (field, read): (&str, fn(&WebviewWindow) -> bool) =
-        ("maximized", |window| window.is_maximized().unwrap_or(false));
+        ("maximized", windows_frame::is_maximized);
     #[cfg(target_os = "macos")]
     let (field, read): (&str, fn(&WebviewWindow) -> bool) = ("fullscreen", |window| {
         window.is_fullscreen().unwrap_or(false)
@@ -1175,5 +1200,24 @@ mod tests {
             .0
             .iter()
             .all(|&[r, g, b, a]| a == 0 || (r == 0 && g == 0 && b == 0)));
+    }
+
+    #[test]
+    fn initial_window_size_clamps_to_high_dpi_work_area() {
+        // 2560x1600 @ 175% DPI has ~1463x874 logical work area.
+        assert_eq!(
+            clamp_window_size_to_work_area((1240.0, 780.0), (760.0, 480.0), Some((1463.0, 874.0))),
+            (1240.0, 751.0)
+        );
+        // Large desktop display keeps preferred size untouched.
+        assert_eq!(
+            clamp_window_size_to_work_area((1240.0, 780.0), (760.0, 480.0), Some((1920.0, 1040.0))),
+            (1240.0, 780.0)
+        );
+        // Very small display respects minimum bounds.
+        assert_eq!(
+            clamp_window_size_to_work_area((1240.0, 780.0), (760.0, 480.0), Some((800.0, 500.0))),
+            (760.0, 480.0)
+        );
     }
 }

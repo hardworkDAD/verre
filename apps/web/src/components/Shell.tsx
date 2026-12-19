@@ -75,7 +75,7 @@ function ConnectionBanner() {
   if (connection === "open") return null;
   return (
     <div className="pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top)+0.75rem)] z-[60] flex justify-center">
-      <div className="dropdown-glass flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-medium shadow-lg">
+      <div className="dropdown-glass animate-toast-in flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-medium shadow-lg">
         <WifiOffIcon className="size-3.5 text-warning-foreground" />
         {loaded ? t("conn.lost") : t("conn.connecting")}
       </div>
@@ -120,7 +120,7 @@ function Toasts() {
       {toasts.map((toast) => {
         const Icon = toast.kind === "error" ? CircleAlertIcon : toast.kind === "success" ? CircleCheckIcon : InfoIcon;
         return (
-          <div key={toast.id} className="dropdown-glass pointer-events-auto flex max-w-sm items-center gap-2 rounded-xl px-3 py-2.5 text-sm shadow-lg">
+          <div key={toast.id} className="dropdown-glass animate-toast-in pointer-events-auto flex max-w-sm items-center gap-2 rounded-xl px-3 py-2.5 text-sm shadow-lg">
             <Icon className={cn("size-4 shrink-0", toast.kind === "error" ? "text-error" : toast.kind === "success" ? "text-success" : "text-info")} />
             <span className="min-w-0 flex-1">{toast.text}</span>
             {toast.action ? (
@@ -324,11 +324,18 @@ export function Shell() {
         style={effectiveCollapsed ? undefined : { width: sidebarWidth }}
         className={cn(
           "relative hidden h-full shrink-0 overflow-hidden border-sidebar-border bg-sidebar text-sidebar-foreground md:block",
-          dragWidth === null && "transition-[width,border-color] duration-200 ease-out",
+          dragWidth === null && "transition-[width,border-color] duration-240 ease-(--ease-drawer)",
           effectiveCollapsed ? "w-0 border-r-0" : "border-r",
         )}
       >
-        <div className="h-full" style={{ width: sidebarWidth }}>
+        <div
+          className={cn(
+            "h-full",
+            dragWidth === null && "transition-[opacity,translate] duration-200 ease-(--ease-drawer)",
+            effectiveCollapsed ? "-translate-x-2 opacity-0" : "translate-x-0 opacity-100",
+          )}
+          style={{ width: sidebarWidth }}
+        >
           <SidebarContent />
         </div>
         {!collapsed ? (

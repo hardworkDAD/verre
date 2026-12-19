@@ -63,9 +63,12 @@
   --text-3xs--line-height: calc(0.875 / 0.625);
   --shadow-composer: 0 1px 2px rgb(0 0 0 / 5%);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
   --color-zinc-25: oklch(99.2% 0 0);
   --animate-status-pulse: status-pulse 2s infinite;
-  --animate-drawer-in: drawer-in 220ms var(--ease-drawer);
+  --animate-drawer-in: drawer-in 240ms var(--ease-drawer);
+  --animate-toast-in: toast-in 220ms var(--ease-out-expo);
+  --animate-fade-in: fade-in 180ms ease-out;
   --color-warning-foreground: var(--warning-foreground);
   --color-warning: var(--warning);
   --color-warning-surface: var(--warning-surface);
@@ -123,7 +126,18 @@
   @keyframes drawer-in {
     from {
       opacity: 0;
-      transform: translateX(16px);
+      transform: translateX(18px);
+    }
+  }
+  @keyframes toast-in {
+    from {
+      opacity: 0;
+      transform: translateY(8px) scale(0.97);
+    }
+  }
+  @keyframes fade-in {
+    from {
+      opacity: 0;
     }
   }
   @keyframes status-pulse {
@@ -303,6 +317,16 @@
 .no-transitions *::after {
   transition-duration: 0s !important;
   animation-duration: 0s !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
 }
 
 @layer base {

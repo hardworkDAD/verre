@@ -55,13 +55,13 @@ describe("desktopChrome", () => {
     vi.unstubAllGlobals();
   });
 
-  it("uses local desktop controls and capabilities in the main window", async () => {
+  it("uses unified self-window controls and local desktop capabilities in the main window", async () => {
     const calls: Array<{ cmd: string; args: unknown }> = [];
     const { mod, dataset } = await loadDesktopChrome({
       desktop: { platform: "windows", chrome: "custom", embeddedCore: true, sshInstall: true },
       invoke: async (cmd, args) => {
         calls.push({ cmd, args });
-        return cmd === "plugin:window|is_maximized" ? true : undefined;
+        return cmd === "window_control" && (args as { action?: string })?.action === "is_maximized" ? true : undefined;
       },
     });
 
@@ -80,19 +80,21 @@ describe("desktopChrome", () => {
 
     await mod.minimizeWindow();
     await mod.toggleMaximizeWindow();
+    await mod.startWindowResize("north");
     expect(calls).toEqual([
-      { cmd: "plugin:window|minimize", args: { label: "main" } },
-      { cmd: "plugin:window|toggle_maximize", args: { label: "main" } },
+      { cmd: "window_control", args: { action: "minimize" } },
+      { cmd: "window_control", args: { action: "toggle_maximize" } },
+      { cmd: "window_control", args: { action: "resize_north" } },
     ]);
   });
 
-  it("isolates secondary host windows to self-frame controls while enabling Win10 custom chrome", async () => {
+  it("isolates secondary host windows to self-frame controls while revealing custom chrome cleanly", async () => {
     const calls: Array<{ cmd: string; args: unknown }> = [];
     const { mod, fakeWindow, dataset } = await loadDesktopChrome({
       hostDesktop: { platform: "windows", chrome: "custom", hostTitle: "SSH · ggwk:47600" },
       invoke: async (cmd, args) => {
         calls.push({ cmd, args });
-        if (cmd === "host_window_control" && (args as { action?: string })?.action === "enable_custom_chrome") {
+        if (cmd === "window_control" && (args as { action?: string })?.action === "ready") {
           return true;
         }
         return undefined;
@@ -121,15 +123,17 @@ describe("desktopChrome", () => {
     await expect(mod.setDesktopZoom(1.2)).resolves.toBe(false);
 
     await mod.startWindowDragging();
+    await mod.startWindowResize("north_east");
     await mod.minimizeWindow();
     await mod.toggleMaximizeWindow();
     await mod.closeWindow();
     expect(calls).toEqual([
-      { cmd: "host_window_control", args: { action: "enable_custom_chrome" } },
-      { cmd: "host_window_control", args: { action: "start_dragging" } },
-      { cmd: "host_window_control", args: { action: "minimize" } },
-      { cmd: "host_window_control", args: { action: "toggle_maximize" } },
-      { cmd: "host_window_control", args: { action: "close" } },
+      { cmd: "window_control", args: { action: "ready" } },
+      { cmd: "window_control", args: { action: "start_dragging" } },
+      { cmd: "window_control", args: { action: "resize_north_east" } },
+      { cmd: "window_control", args: { action: "minimize" } },
+      { cmd: "window_control", args: { action: "toggle_maximize" } },
+      { cmd: "window_control", args: { action: "close" } },
     ]);
 
     fakeWindow.dispatchEvent({ type: "verre:window-state", detail: { maximized: false } });

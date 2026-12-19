@@ -33,7 +33,7 @@ export function Tip({
         <TooltipPrimitive.Positioner side={side} sideOffset={6} className="pointer-events-none z-[140]">
           <TooltipPrimitive.Popup
             className={cn(
-              "relative flex max-w-80 origin-(--transform-origin) rounded-md border bg-popover px-2 py-1 text-popover-foreground text-xs leading-snug shadow-md/5 not-dark:bg-clip-padding transition-[scale,opacity] data-ending-style:scale-98 data-ending-style:opacity-0 data-instant:duration-0 data-starting-style:scale-98 data-starting-style:opacity-0",
+              "relative flex max-w-80 origin-(--transform-origin) rounded-md border bg-popover px-2 py-1 text-popover-foreground text-xs leading-snug shadow-md/5 not-dark:bg-clip-padding transition-[scale,opacity] duration-120 ease-(--ease-out-expo) data-ending-style:scale-[0.96] data-ending-style:opacity-0 data-instant:duration-0 data-starting-style:scale-[0.96] data-starting-style:opacity-0",
               className,
             )}
           >
@@ -50,7 +50,7 @@ export const MenuTrigger = MenuPrimitive.Trigger;
 export const MenuRadioGroup = MenuPrimitive.RadioGroup;
 
 const popupClass =
-  "dropdown-glass relative flex origin-(--transform-origin) rounded-lg shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] outline-none dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)] transition-[scale,opacity] duration-100 data-ending-style:scale-98 data-ending-style:opacity-0 data-starting-style:scale-98 data-starting-style:opacity-0";
+  "dropdown-glass relative flex origin-(--transform-origin) rounded-lg shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] outline-none dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)] transition-[scale,opacity] duration-150 ease-(--ease-out-expo) data-ending-style:scale-[0.97] data-ending-style:opacity-0 data-starting-style:scale-[0.96] data-starting-style:opacity-0";
 
 export function MenuPopup({
   children,
@@ -223,7 +223,7 @@ export function DialogPopup({
 }) {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Backdrop className="dialog-backdrop fixed inset-0 z-50 transition-all duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0" />
+      <DialogPrimitive.Backdrop className="dialog-backdrop fixed inset-0 z-50 transition-opacity duration-200 ease-out data-ending-style:opacity-0 data-starting-style:opacity-0" />
       <div
         className={cn(
           "pointer-events-none fixed inset-0 z-50 grid justify-items-center p-4",
@@ -232,7 +232,7 @@ export function DialogPopup({
       >
         <DialogPrimitive.Popup
           className={cn(
-            "dialog-glass pointer-events-auto relative row-start-2 flex max-h-full min-h-0 w-full max-w-lg min-w-0 flex-col rounded-2xl border text-popover-foreground outline-none transition-[scale,opacity] duration-200 data-ending-style:scale-98 data-ending-style:opacity-0 data-starting-style:scale-98 data-starting-style:opacity-0",
+            "dialog-glass pointer-events-auto relative row-start-2 flex max-h-full min-h-0 w-full max-w-lg min-w-0 flex-col rounded-2xl border text-popover-foreground outline-none transition-[scale,translate,opacity] duration-200 ease-(--ease-out-expo) data-ending-style:scale-[0.98] data-ending-style:opacity-0 data-starting-style:translate-y-1.5 data-starting-style:scale-[0.96] data-starting-style:opacity-0",
             className,
           )}
         >

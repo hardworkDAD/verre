@@ -479,9 +479,9 @@ export function CommandPalette() {
   return (
     <DialogPrimitive.Root open={open} onOpenChange={(next) => useStore.setState({ paletteOpen: next })}>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Backdrop className="dialog-backdrop fixed inset-0 z-50 transition-all duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0" />
+        <DialogPrimitive.Backdrop className="dialog-backdrop fixed inset-0 z-50 transition-opacity duration-180 ease-out data-ending-style:opacity-0 data-starting-style:opacity-0" />
         <div className="pointer-events-none fixed inset-0 z-50 flex items-start justify-center px-3 pt-[max(1rem,12vh)]">
-          <DialogPrimitive.Popup className="dialog-glass pointer-events-auto flex max-h-[min(34rem,76vh)] w-full max-w-xl flex-col overflow-hidden rounded-2xl border outline-none transition-[scale,opacity] duration-150 data-ending-style:scale-98 data-ending-style:opacity-0 data-starting-style:scale-98 data-starting-style:opacity-0">
+          <DialogPrimitive.Popup className="dialog-glass pointer-events-auto flex max-h-[min(34rem,76vh)] w-full max-w-xl flex-col overflow-hidden rounded-2xl border outline-none transition-[scale,translate,opacity] duration-180 ease-(--ease-out-expo) data-ending-style:scale-[0.98] data-ending-style:opacity-0 data-starting-style:translate-y-1.5 data-starting-style:scale-[0.97] data-starting-style:opacity-0">
             <DialogPrimitive.Title className="sr-only">{t("sidebar.search")}</DialogPrimitive.Title>
             <div className="flex items-center gap-2.5 border-b px-4">
               {searching ? <Spinner className="size-4 text-muted-foreground" /> : <SearchIcon className="size-4 text-muted-foreground" />}

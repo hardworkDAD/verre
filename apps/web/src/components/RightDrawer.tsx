@@ -57,7 +57,7 @@ export function RightDrawer({ threadId }: { threadId: string }) {
 
   return (
     <>
-      <div className="fixed inset-0 z-40 bg-black/40 md:hidden" aria-hidden onClick={actions.closeDrawer} />
+      <div className="animate-fade-in fixed inset-0 z-40 bg-black/40 md:hidden" aria-hidden onClick={actions.closeDrawer} />
       <aside
         data-right-drawer={drawer.kind}
         style={desktop ? { width } : undefined}

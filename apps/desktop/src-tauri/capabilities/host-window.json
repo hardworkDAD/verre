@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "host-window",
-  "description": "Allow remote and SSH host windows to tint and control only their own window frame.",
+  "description": "Allow remote and SSH host windows to sync theme and control only their own window frame.",
   "windows": ["host-*", "ssh-host-*"],
   "local": false,
   "remote": {
@@ -9,6 +9,6 @@
   },
   "permissions": [
     "allow-sync-window-theme",
-    "allow-host-window-control"
+    "allow-window-control"
   ]
 }
