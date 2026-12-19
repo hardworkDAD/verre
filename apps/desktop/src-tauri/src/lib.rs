@@ -2,8 +2,6 @@ mod autostart;
 mod core;
 mod files;
 mod fonts;
-mod ssh;
-mod ssh_auth;
 mod ssh_config;
 mod ssh_install;
 mod updater;
@@ -599,7 +597,7 @@ fn watch_window_close(window: &WebviewWindow, core: Weak<Core>) {
                 report_hidden(&w, true);
             } else {
                 for (label, remote) in w.app_handle().webview_windows() {
-                    if label.starts_with("host-") {
+                    if label.starts_with("host-") || label.starts_with("ssh-host-") {
                         let _ = remote.close();
                     }
                 }

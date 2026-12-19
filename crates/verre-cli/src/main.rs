@@ -78,6 +78,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    init_tracing();
     let cli = Cli::parse();
     let result = match cli.command {
         #[cfg(target_os = "linux")]
@@ -333,4 +334,21 @@ fn cwd(path: Option<PathBuf>) -> std::io::Result<PathBuf> {
         Some(path) => std::path::absolute(path),
         None => std::env::current_dir(),
     }
+}
+
+fn init_tracing() {
+    let directive = std::env::var("VERRE_LOG")
+        .ok()
+        .or_else(|| std::env::var("RUST_LOG").ok())
+        .filter(|value| !value.trim().is_empty());
+    let Some(directive) = directive else {
+        return;
+    };
+    let filter = tracing_subscriber::EnvFilter::try_new(directive)
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("verre=info"));
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .with_target(true)
+        .try_init();
 }

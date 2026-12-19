@@ -299,7 +299,17 @@ async fn bind_loopback(port: Option<u16>) -> io::Result<TcpListener> {
 }
 
 async fn health() -> Json<serde_json::Value> {
-    Json(json!({"ok": true, "version": env!("CARGO_PKG_VERSION")}))
+    let mut body = json!({
+        "ok": true,
+        "version": env!("CARGO_PKG_VERSION"),
+    });
+    if let Some(ts) = option_env!("VERRE_BUILD_TIMESTAMP").and_then(|v| v.parse::<u64>().ok()) {
+        body["buildTimestamp"] = json!(ts);
+    }
+    if let Some(sha) = option_env!("VERRE_GIT_SHA").filter(|s| !s.is_empty()) {
+        body["gitCommit"] = json!(sha);
+    }
+    Json(body)
 }
 
 async fn check_origin(
@@ -564,14 +574,29 @@ async fn ws_writer(
         };
         match sent {
             Ok(Ok(())) => continue,
-            Ok(Err(_)) => ctx
-                .core
-                .home
-                .log(&format!("{} WebSocket send failed", ctx.transport)),
-            Err(_) => ctx.core.home.log(&format!(
-                "{} WebSocket send timed out ({bytes} bytes)",
-                ctx.transport
-            )),
+            Ok(Err(error)) => {
+                tracing::warn!(
+                    transport = ctx.transport,
+                    bytes,
+                    %error,
+                    "websocket send failed"
+                );
+                ctx.core
+                    .home
+                    .log(&format!("{} WebSocket send failed", ctx.transport));
+            }
+            Err(_) => {
+                tracing::warn!(
+                    transport = ctx.transport,
+                    bytes,
+                    timeout_ms = timeout.as_millis() as u64,
+                    "websocket send timed out"
+                );
+                ctx.core.home.log(&format!(
+                    "{} WebSocket send timed out ({bytes} bytes)",
+                    ctx.transport
+                ));
+            }
         }
         return;
     }

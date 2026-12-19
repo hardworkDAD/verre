@@ -18,6 +18,10 @@ pub mod service;
 mod sessions;
 pub mod storage;
 pub mod updater;
+#[cfg(feature = "voice")]
+mod voice;
+#[cfg(not(feature = "voice"))]
+#[path = "voice_disabled.rs"]
 mod voice;
 pub mod workspace;
 

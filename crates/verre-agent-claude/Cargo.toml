@@ -13,6 +13,7 @@ memchr = "2"
 serde.workspace = true
 serde_json.workspace = true
 tokio = { version = "1", features = ["rt", "sync", "time"] }
+tracing = "0.1.45"
 verre-agent-api = { path = "../verre-agent-api" }
 verre-proto = { path = "../verre-proto" }
 

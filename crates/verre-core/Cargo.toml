@@ -13,6 +13,7 @@ claude = ["dep:verre-agent-claude"]
 codex = ["dep:verre-agent-codex", "dep:verre-store-antigravity", "dep:zstd"]
 acp = ["dep:verre-agent-acp", "dep:winreg", "dep:zstd"]
 antigravity-store = ["acp", "dep:verre-store-antigravity"]
+voice = ["dep:libloading", "dep:tar", "dep:bzip2-rs", "dep:zip", "reqwest/stream", "reqwest/multipart"]
 
 [dependencies]
 axum = { version = "0.8", features = ["ws"] }
@@ -28,6 +29,7 @@ sha2 = "0.10"
 subtle = "2"
 tempfile = "3"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }
+tokio-util = "0.7"
 verre-agent-api = { path = "../verre-agent-api" }
 verre-agent-acp = { path = "../verre-agent-acp", optional = true }
 verre-agent-claude = { path = "../verre-agent-claude", optional = true }
@@ -38,15 +40,16 @@ zstd = { version = "0.13", default-features = false, optional = true }
 open = "5"
 base64 = "0.22"
 futures-util = "0.3"
-libloading = "0.8"
-tar = "0.4"
-bzip2-rs = "0.1"
+libloading = { version = "0.8", optional = true }
+tar = { version = "0.4", optional = true }
+bzip2-rs = { version = "0.1", optional = true }
 flate2 = "1"
-zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
-reqwest = { version = "0.13", default-features = false, features = ["stream", "multipart", "json", "native-tls"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2"], optional = true }
+reqwest = { version = "0.13", default-features = false, features = ["json", "native-tls"] }
 memchr = "2.8.3"
 ring = "0.17"
 pulldown-cmark = { version = "0.13", default-features = false }
+tracing = "0.1.45"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }

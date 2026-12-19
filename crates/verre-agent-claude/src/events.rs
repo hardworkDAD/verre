@@ -26,6 +26,8 @@ pub(crate) struct Timeline {
     interrupted: bool,
     /// Background task ids and the calls that started them.
     tasks: HashMap<String, String>,
+    /// Calls whose rendered `subagentItems` or fields changed since the last flush.
+    dirty_calls: Vec<String>,
 }
 
 struct Call {
@@ -37,6 +39,7 @@ struct Call {
     background: bool,
     /// A task outcome reported before the call's own result.
     outcome: Option<Outcome>,
+    dirty: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -272,6 +275,21 @@ impl Timeline {
                     return;
                 }
             }
+            if let Some(parent_id) = parent.filter(|_| block.emitted) {
+                let item_id = block.draft.id.clone();
+                if self.append_child_delta(parent_id, &item_id, delta) {
+                    return;
+                }
+                let draft = self
+                    .streams
+                    .get(&parent_key)
+                    .and_then(|stream| stream.blocks.get(&index))
+                    .map(|block| block.draft.clone());
+                if let Some(draft) = draft {
+                    self.emit(draft, parent, events);
+                }
+                return;
+            }
             if !block.emitted || parent.is_some() {
                 block.emitted = true;
                 let draft = block.draft.clone();
@@ -296,6 +314,9 @@ impl Timeline {
                 }
                 self.emit(draft, parent.as_deref(), events);
             }
+        }
+        if !self.historical {
+            self.flush_dirty_calls(events);
         }
     }
 
@@ -497,7 +518,11 @@ impl Timeline {
         };
         if tool.status == ToolStatus::InProgress {
             outcome.apply(tool);
-            self.emit_call(id, events);
+            let is_top_level = call.parent.is_none();
+            self.mark_dirty(id);
+            if !self.historical && is_top_level {
+                self.flush_dirty_calls(events);
+            }
         }
     }
 
@@ -596,14 +621,76 @@ impl Timeline {
         );
     }
 
+    pub fn has_dirty_calls(&self) -> bool {
+        !self.dirty_calls.is_empty()
+    }
+
+    /// Materializes every dirty call bottom-up so each parent serializes its `subagentItems` once.
+    pub fn flush_dirty_calls(&mut self, events: &mut Vec<SessionEvent>) {
+        if self.dirty_calls.is_empty() {
+            return;
+        }
+        let dirty = std::mem::take(&mut self.dirty_calls);
+        let mut ordered = Vec::with_capacity(dirty.len());
+        for (order, id) in dirty.into_iter().enumerate() {
+            if let Some(depth) = self.call_depth(&id) {
+                ordered.push((depth, order, id));
+            } else if let Some(call) = self.calls.get_mut(&id) {
+                call.dirty = false;
+            }
+        }
+        ordered.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        for (_, _, id) in ordered {
+            let Some(call) = self.calls.get_mut(&id) else {
+                continue;
+            };
+            call.dirty = false;
+            if let ItemKind::ToolCall(tool) = &mut call.draft.kind {
+                tool.output = if call.children.is_empty() {
+                    call.output.clone()
+                } else {
+                    let children: Vec<_> = call
+                        .children
+                        .iter()
+                        .map(|item| {
+                            json!({
+                                "id": item.id,
+                                "ts": item.ts,
+                                "turnId": item.turn_id,
+                                "kind": item.kind,
+                            })
+                        })
+                        .collect();
+                    Some(json!({"result": call.output, "subagentItems": children}))
+                };
+            }
+            let draft = call.draft.clone();
+            let parent = call.parent.clone();
+            if let Some(parent_id) = parent {
+                self.upsert_child(&parent_id, draft);
+            } else {
+                events.push(SessionEvent::Item(draft));
+            }
+        }
+    }
+
     fn emit(&mut self, draft: ItemDraft, parent: Option<&str>, events: &mut Vec<SessionEvent>) {
         let Some(parent) = parent else {
             events.push(SessionEvent::Item(draft));
             return;
         };
+        self.ensure_parent(parent, draft.ts, events);
+        self.upsert_child(parent, draft);
+        self.mark_dirty(parent);
+    }
+
+    fn ensure_parent(&mut self, parent: &str, ts: Option<i64>, events: &mut Vec<SessionEvent>) {
         if !self.calls.contains_key(parent) {
-            self.open_call(&json!({"id":parent,"name":"Agent"}), None, draft.ts, events);
+            self.open_call(&json!({"id": parent, "name": "Agent"}), None, ts, events);
         }
+    }
+
+    fn upsert_child(&mut self, parent: &str, draft: ItemDraft) {
         let Some(call) = self.calls.get_mut(parent) else {
             return;
         };
@@ -613,7 +700,60 @@ impl Timeline {
             call.positions.insert(draft.id.clone(), call.children.len());
             call.children.push(draft);
         }
-        self.emit_call(parent, events);
+    }
+
+    fn append_child_delta(&mut self, parent: &str, item_id: &str, delta: &str) -> bool {
+        let Some(call) = self.calls.get_mut(parent) else {
+            return false;
+        };
+        let Some(&position) = call.positions.get(item_id) else {
+            return false;
+        };
+        if let ItemKind::AgentMessage { text, .. } | ItemKind::Reasoning { text, .. } =
+            &mut call.children[position].kind
+        {
+            text.push_str(delta);
+            self.mark_dirty(parent);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn mark_dirty(&mut self, id: &str) {
+        let mut seen = HashSet::new();
+        let mut current = Some(id.to_owned());
+        while let Some(call_id) = current {
+            if !seen.insert(call_id.clone()) {
+                break;
+            }
+            let Some(call) = self.calls.get_mut(&call_id) else {
+                break;
+            };
+            let parent = call.parent.clone();
+            if !call.dirty {
+                call.dirty = true;
+                self.dirty_calls.push(call_id);
+            }
+            current = parent;
+        }
+    }
+
+    fn call_depth(&self, id: &str) -> Option<usize> {
+        let mut depth = 0;
+        let mut seen = HashSet::from([id]);
+        let mut parent = self.calls.get(id)?.parent.as_deref();
+        while let Some(ancestor) = parent {
+            if !seen.insert(ancestor) {
+                return None;
+            }
+            depth += 1;
+            parent = self
+                .calls
+                .get(ancestor)
+                .and_then(|call| call.parent.as_deref());
+        }
+        Some(depth)
     }
 
     fn open_call(
@@ -626,6 +766,9 @@ impl Timeline {
         let Some(id) = string(block, "id").filter(|id| Some(*id) != parent) else {
             return;
         };
+        if let Some(parent_id) = parent {
+            self.ensure_parent(parent_id, ts, events);
+        }
         let name = string(block, "name").unwrap_or("Tool");
         let input = block.get("input").cloned();
         let title = input
@@ -659,6 +802,7 @@ impl Timeline {
                 child_thread_ids: Vec::new(),
             }),
         );
+        let existed = self.calls.contains_key(id);
         let call = self.calls.entry(id.into()).or_insert_with(|| Call {
             draft: draft.clone(),
             parent: None,
@@ -667,6 +811,7 @@ impl Timeline {
             positions: HashMap::new(),
             background: false,
             outcome: None,
+            dirty: false,
         });
         if let (ItemKind::ToolCall(previous), ItemKind::ToolCall(mut current)) =
             (&call.draft.kind, draft.kind)
@@ -677,7 +822,18 @@ impl Timeline {
         }
         call.draft.ts = ts.or(call.draft.ts);
         call.parent = parent.map(str::to_owned);
-        self.emit_call(id, events);
+        let initial_draft = call.draft.clone();
+        if let Some(parent_id) = parent {
+            self.upsert_child(parent_id, initial_draft);
+            self.mark_dirty(id);
+        } else if !existed {
+            events.push(SessionEvent::Item(initial_draft));
+        } else {
+            self.mark_dirty(id);
+            if !self.historical {
+                self.flush_dirty_calls(events);
+            }
+        }
     }
 
     fn complete_call(&mut self, row: &Value, result: &Value, events: &mut Vec<SessionEvent>) {
@@ -720,6 +876,7 @@ impl Timeline {
         if let Some(outcome) = call.outcome.take().filter(|_| call.background) {
             outcome.apply(tool);
         }
+        let is_top_level = call.parent.is_none();
         let stopped = native
             .filter(|_| !failed && tool.name.as_deref() == Some("TaskStop"))
             .and_then(|native| string(native, "task_id"))
@@ -727,7 +884,10 @@ impl Timeline {
         if let Some(task) = task.filter(|_| call.background) {
             self.tasks.insert(task.into(), id.into());
         }
-        self.emit_call(id, events);
+        self.mark_dirty(id);
+        if !self.historical && is_top_level {
+            self.flush_dirty_calls(events);
+        }
         if let Some(stopped) = stopped {
             let outcome = Outcome {
                 status: ToolStatus::Cancelled,
@@ -735,32 +895,6 @@ impl Timeline {
             };
             self.settle(&stopped, outcome, events);
         }
-    }
-
-    fn emit_call(&mut self, id: &str, events: &mut Vec<SessionEvent>) {
-        let call = &mut self.calls.get_mut(id).unwrap();
-        if let ItemKind::ToolCall(tool) = &mut call.draft.kind {
-            tool.output =
-                if call.children.is_empty() {
-                    call.output.clone()
-                } else {
-                    let children: Vec<_> = call.children.iter().map(|item| json!({
-                    "id": item.id, "ts": item.ts, "turnId": item.turn_id, "kind": item.kind,
-                })).collect();
-                    Some(json!({"result": call.output, "subagentItems": children}))
-                };
-        }
-        let mut ancestors = HashSet::from([id]);
-        let mut parent = self.calls[id].parent.as_deref();
-        while let Some(id) = parent {
-            if !ancestors.insert(id) {
-                return;
-            }
-            parent = self.calls.get(id).and_then(|call| call.parent.as_deref());
-        }
-        let call = &self.calls[id];
-        let (draft, parent) = (call.draft.clone(), call.parent.clone());
-        self.emit(draft, parent.as_deref(), events);
     }
 }
 
@@ -1155,6 +1289,189 @@ mod tests {
                     "LegacyHook (exit code 1)"
                 ),
             ]
+        );
+    }
+
+    #[test]
+    fn historical_subagent_items_batch_into_single_flush_and_preserve_nested_order() {
+        let mut timeline = Timeline::for_history();
+        let mut events = Vec::new();
+        timeline.message(
+            &json!({
+                "type": "assistant",
+                "uuid": "root-open",
+                "message": {"id": "m0", "content": [
+                    {"type": "tool_use", "id": "agent-1", "name": "Agent", "input": {"description": "Outer"}}
+                ]}
+            }),
+            None,
+            &mut events,
+        );
+        // Opening top-level call emits once to reserve its position in the transcript.
+        assert_eq!(events.len(), 1);
+        events.clear();
+
+        // Emit 500 subagent items plus a nested depth-2 subagent call in the middle.
+        for i in 0..250 {
+            timeline.message(
+                &json!({
+                    "type": "assistant",
+                    "uuid": format!("child-pre-{i}"),
+                    "message": {"id": format!("cpre-{i}"), "content": [
+                        {"type": "text", "text": format!("pre-{i}")}
+                    ]}
+                }),
+                Some("agent-1"),
+                &mut events,
+            );
+        }
+        timeline.message(
+            &json!({
+                "type": "assistant",
+                "uuid": "nested-open",
+                "message": {"id": "mnest", "content": [
+                    {"type": "tool_use", "id": "agent-2", "name": "Agent", "input": {"description": "Inner"}}
+                ]}
+            }),
+            Some("agent-1"),
+            &mut events,
+        );
+        timeline.message(
+            &json!({
+                "type": "assistant",
+                "uuid": "grandchild",
+                "message": {"id": "mgc", "content": [
+                    {"type": "text", "text": "deep leaf"}
+                ]}
+            }),
+            Some("agent-2"),
+            &mut events,
+        );
+        for i in 0..250 {
+            timeline.message(
+                &json!({
+                    "type": "assistant",
+                    "uuid": format!("child-post-{i}"),
+                    "message": {"id": format!("cpost-{i}"), "content": [
+                        {"type": "text", "text": format!("post-{i}")}
+                    ]}
+                }),
+                Some("agent-1"),
+                &mut events,
+            );
+        }
+        // No eager O(N^2) emissions while accumulating subagent rows.
+        assert!(events.is_empty());
+        assert!(timeline.has_dirty_calls());
+
+        timeline.flush_dirty_calls(&mut events);
+        assert!(!timeline.has_dirty_calls());
+        assert_eq!(events.len(), 1);
+        let SessionEvent::Item(item) = &events[0] else {
+            panic!("expected flushed parent item");
+        };
+        assert_eq!(item.id, "agent-1");
+        let ItemKind::ToolCall(call) = &item.kind else {
+            panic!("expected tool call");
+        };
+        let children = call.output.as_ref().unwrap()["subagentItems"]
+            .as_array()
+            .unwrap();
+        assert_eq!(children.len(), 501);
+        assert_eq!(children[0]["kind"]["text"], "pre-0");
+        assert_eq!(children[249]["kind"]["text"], "pre-249");
+        assert_eq!(children[250]["id"], "agent-2");
+        assert_eq!(
+            children[250]["kind"]["output"]["subagentItems"][0]["kind"]["text"],
+            "deep leaf"
+        );
+        assert_eq!(children[251]["kind"]["text"], "post-0");
+        assert_eq!(children[500]["kind"]["text"], "post-249");
+    }
+
+    #[test]
+    fn live_subagent_stream_deltas_coalesce_until_flush_or_completion() {
+        let mut timeline = Timeline::default();
+        let mut events = Vec::new();
+        timeline.message(
+            &json!({
+                "type": "assistant",
+                "uuid": "root",
+                "message": {"id": "m0", "content": [
+                    {"type": "tool_use", "id": "agent-1", "name": "Agent", "input": {}}
+                ]}
+            }),
+            None,
+            &mut events,
+        );
+        assert_eq!(events.len(), 1);
+        events.clear();
+
+        timeline.stream(
+            &json!({
+                "parent_tool_use_id": "agent-1",
+                "event": {"type": "message_start", "message": {"id": "sub-msg"}}
+            }),
+            &mut events,
+        );
+        timeline.stream(
+            &json!({
+                "parent_tool_use_id": "agent-1",
+                "event": {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}
+            }),
+            &mut events,
+        );
+        for token in ["hello", " ", "subagent", " ", "world"] {
+            timeline.stream(
+                &json!({
+                    "parent_tool_use_id": "agent-1",
+                    "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": token}}
+                }),
+                &mut events,
+            );
+        }
+        assert!(events.is_empty());
+        assert!(timeline.has_dirty_calls());
+
+        timeline.flush_dirty_calls(&mut events);
+        assert_eq!(events.len(), 1);
+        let SessionEvent::Item(item) = &events[0] else {
+            panic!("expected flushed item");
+        };
+        let ItemKind::ToolCall(call) = &item.kind else {
+            panic!("expected tool call");
+        };
+        assert_eq!(
+            call.output.as_ref().unwrap()["subagentItems"][0]["kind"]["text"],
+            "hello subagent world"
+        );
+
+        // Subsequent deltas before finish_streams also coalesce and flush on finish_streams.
+        events.clear();
+        timeline.stream(
+            &json!({
+                "parent_tool_use_id": "agent-1",
+                "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "!"}}
+            }),
+            &mut events,
+        );
+        assert!(events.is_empty());
+        timeline.finish_streams(&mut events);
+        assert!(!timeline.has_dirty_calls());
+        assert_eq!(events.len(), 1);
+        let SessionEvent::Item(item) = &events[0] else {
+            panic!("expected final item");
+        };
+        let ItemKind::ToolCall(call) = &item.kind else {
+            panic!("expected tool call");
+        };
+        assert_eq!(
+            call.output.as_ref().unwrap()["subagentItems"][0]["kind"]["text"],
+            "hello subagent world!"
+        );
+        assert_eq!(
+            call.output.as_ref().unwrap()["subagentItems"][0]["kind"]["streaming"],
+            false
         );
     }
 }

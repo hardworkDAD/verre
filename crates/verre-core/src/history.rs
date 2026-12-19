@@ -439,6 +439,14 @@ impl Core {
                 state.offline = synced.offline.or(state.offline);
                 state.failed.extend(synced.failures.drain(..));
                 if (synced.indexed > 0 && state.queue.is_empty()) || synced.failed > 0 {
+                    tracing::debug!(
+                        agent = id,
+                        sessions = synced.total,
+                        indexed = synced.indexed,
+                        failed = synced.failed,
+                        elapsed_ms = started.elapsed().as_millis() as u64,
+                        "history watch scan completed"
+                    );
                     self.home.log(&format!(
                         "History {id}: {} sessions, {} transcripts indexed, {} failed ({:.2?})",
                         synced.total,
@@ -529,6 +537,14 @@ impl Core {
         match result {
             Ok(synced) => {
                 if synced.indexed > 0 || synced.failed > 0 {
+                    tracing::debug!(
+                        agent = agent.id(),
+                        sessions = synced.total,
+                        indexed = synced.indexed,
+                        failed = synced.failed,
+                        elapsed_ms = started.elapsed().as_millis() as u64,
+                        "history agent sync completed"
+                    );
                     self.home.log(&format!(
                         "History {}: {} sessions, {} transcripts indexed, {} failed ({:.2?})",
                         agent.id(),

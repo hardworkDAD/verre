@@ -334,12 +334,12 @@ async fn call(
             let recover_only = params.recover_only.unwrap_or_default();
             let key = client_message_key(client, params.client_message_id, recover_only)?;
             if recover_only {
-                let thread = core
-                    .sessions
-                    .get(&params.thread_id)
-                    .ok_or_else(delivery_unknown)?;
                 let key = key.ok_or_else(delivery_unknown)?;
-                return if thread.confirm_send(&key).await {
+                let confirmed = match core.sessions.get(&params.thread_id) {
+                    Some(thread) => thread.confirm_send(&key).await,
+                    None => core.has_send_receipt(&params.thread_id, &key),
+                };
+                return if confirmed {
                     empty()
                 } else {
                     Err(delivery_unknown())

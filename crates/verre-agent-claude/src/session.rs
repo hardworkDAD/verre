@@ -24,6 +24,7 @@ use crate::{bad_request, events::Timeline, history, io_error, string, uuid};
 
 const DISABLE_CHECKPOINTING: &str = "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING";
 const ENABLE_CHECKPOINTING: &str = "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING";
+const SUBAGENT_FLUSH_INTERVAL: Duration = Duration::from_millis(250);
 
 pub(crate) struct ClaudeSession {
     id: String,
@@ -51,6 +52,7 @@ struct State {
     usage: ThreadUsage,
     has_native_title: bool,
     background: BackgroundTasks,
+    last_subagent_flush: Option<tokio::time::Instant>,
 }
 
 #[derive(Default)]
@@ -430,7 +432,33 @@ impl ClaudeSession {
 
     async fn receive(weak: Weak<Self>, mut stdout: Stdout) {
         let mut failure = None;
-        while let Some(line) = stdout.recv().await {
+        loop {
+            let next_flush = weak.upgrade().and_then(|session| {
+                let state = session.state.lock().unwrap();
+                state.timeline.has_dirty_calls().then(|| {
+                    state
+                        .last_subagent_flush
+                        .map(|at| at + SUBAGENT_FLUSH_INTERVAL)
+                        .unwrap_or_else(tokio::time::Instant::now)
+                })
+            });
+            let line = match next_flush {
+                Some(deadline) => {
+                    tokio::select! {
+                        line = stdout.recv() => line,
+                        _ = tokio::time::sleep_until(deadline) => {
+                            if let Some(session) = weak.upgrade() {
+                                session.flush_dirty_calls();
+                            }
+                            continue;
+                        }
+                    }
+                }
+                None => stdout.recv().await,
+            };
+            let Some(line) = line else {
+                break;
+            };
             let Some(session) = weak.upgrade() else {
                 return;
             };
@@ -599,6 +627,14 @@ impl ClaudeSession {
                 Some("auth_status" | "keep_alive") => {}
                 kind => verre_agent_api::drift::report("claude", "stream row", kind),
             }
+            if state.timeline.has_dirty_calls()
+                && state
+                    .last_subagent_flush
+                    .is_none_or(|at| at.elapsed() >= SUBAGENT_FLUSH_INTERVAL)
+            {
+                state.timeline.flush_dirty_calls(&mut events);
+                state.last_subagent_flush = Some(tokio::time::Instant::now());
+            }
             for event in events {
                 self.emit(event);
             }
@@ -609,6 +645,28 @@ impl ClaudeSession {
                     "subtype":"error","request_id":id,"error":"Unsupported host control request"
                 }}))
                 .await;
+        }
+    }
+
+    fn flush_dirty_calls(&self) {
+        let mut events = Vec::new();
+        {
+            let mut state = self.state.lock().unwrap();
+            if !state.timeline.has_dirty_calls() {
+                return;
+            }
+            state.timeline.flush_dirty_calls(&mut events);
+            state.last_subagent_flush = Some(tokio::time::Instant::now());
+        }
+        if !events.is_empty() {
+            tracing::trace!(
+                session_id = %self.id,
+                flushed = events.len(),
+                "flushed throttled Claude subagent updates"
+            );
+            for event in events {
+                self.emit(event);
+            }
         }
     }
 

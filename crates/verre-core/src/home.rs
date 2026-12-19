@@ -599,6 +599,7 @@ impl Home {
     /// the previous one, so at most two windows are kept and a line costs one small write.
     pub(crate) fn log(&self, message: &str) {
         const LIMIT: u64 = 256 * 1024;
+        tracing::info!(target: "verre::core", "{message}");
         let _guard = self.log_lock.lock().unwrap();
         let path = self.root.join("logs/core.log");
         if fs::metadata(&path).is_ok_and(|metadata| metadata.len() >= LIMIT) {

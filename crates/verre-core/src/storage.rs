@@ -46,6 +46,21 @@ CREATE TABLE IF NOT EXISTS documents (thread TEXT NOT NULL, row_id INTEGER NOT N
 CREATE TABLE IF NOT EXISTS message_items (row_id INTEGER PRIMARY KEY, thread TEXT NOT NULL, item TEXT NOT NULL, mark TEXT);
 CREATE INDEX IF NOT EXISTS message_items_thread ON message_items(thread);
 CREATE TABLE IF NOT EXISTS thread_options (thread TEXT PRIMARY KEY, options TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS live_leases (
+    thread TEXT PRIMARY KEY,
+    status TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    started_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS send_receipts (
+    thread TEXT NOT NULL,
+    client_key TEXT NOT NULL,
+    message_id TEXT NOT NULL,
+    accepted_at INTEGER NOT NULL,
+    PRIMARY KEY(thread, client_key, message_id)
+);
+CREATE INDEX IF NOT EXISTS send_receipts_accepted ON send_receipts(accepted_at DESC);
 ";
 
 const SUMMARY: &str = "coalesce((SELECT json_set(summary,'$.archived',json(iif(t.archived,'true','false'))) FROM attached WHERE id=t.id),t.summary), l.data,
@@ -626,6 +641,8 @@ impl Index {
                 "DELETE FROM documents WHERE thread=?1",
                 "DELETE FROM message_items WHERE thread=?1",
                 "DELETE FROM thread_options WHERE thread=?1",
+                "DELETE FROM live_leases WHERE thread=?1",
+                "DELETE FROM send_receipts WHERE thread=?1",
             ] {
                 tx.execute(sql, [&id]).map_err(internal)?;
             }
@@ -742,6 +759,152 @@ impl Index {
         }
         Ok(hits)
     }
+
+    pub fn upsert_live_lease(
+        &self,
+        thread_id: &str,
+        status: &str,
+        generation: u64,
+        ts: i64,
+    ) -> Result<()> {
+        let conn = self.0.lock().unwrap();
+        conn.execute(
+            "INSERT INTO live_leases(thread, status, generation, started_at, updated_at)
+             VALUES(?1, ?2, ?3, ?4, ?4)
+             ON CONFLICT(thread) DO UPDATE SET
+                 status=excluded.status,
+                 generation=excluded.generation,
+                 updated_at=excluded.updated_at",
+            params![thread_id, status, generation as i64, ts],
+        )
+        .map_err(internal)?;
+        Ok(())
+    }
+
+    pub fn clear_live_lease(&self, thread_id: &str) -> Result<()> {
+        let conn = self.0.lock().unwrap();
+        conn.execute("DELETE FROM live_leases WHERE thread=?1", [thread_id])
+            .map_err(internal)?;
+        Ok(())
+    }
+
+    /// Transitions any active leases left behind by a previous crashed/restarted core into
+    /// `interrupted_by_restart` and returns their thread IDs.
+    pub fn reconcile_interrupted_leases(&self, now_ts: i64) -> Result<Vec<String>> {
+        let mut conn = self.0.lock().unwrap();
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(internal)?;
+        let interrupted: Vec<String> = {
+            let mut stmt = tx
+                .prepare(
+                    "SELECT thread FROM live_leases WHERE status IN ('running', 'awaiting_input')",
+                )
+                .map_err(internal)?;
+            let rows = stmt
+                .query_map([], |row| row.get::<_, String>(0))
+                .map_err(internal)?;
+            let mut ids = Vec::new();
+            for row in rows {
+                ids.push(row.map_err(internal)?);
+            }
+            ids
+        };
+        if !interrupted.is_empty() {
+            tx.execute(
+                "UPDATE live_leases SET status='interrupted_by_restart', updated_at=?1
+                 WHERE status IN ('running', 'awaiting_input')",
+                [now_ts],
+            )
+            .map_err(internal)?;
+        }
+        // Expire unacknowledged restart markers older than 7 days so the table stays bounded.
+        let cutoff = now_ts.saturating_sub(7 * 24 * 60 * 60 * 1000);
+        tx.execute(
+            "DELETE FROM live_leases WHERE status='interrupted_by_restart' AND updated_at < ?1",
+            [cutoff],
+        )
+        .map_err(internal)?;
+        tx.commit().map_err(internal)?;
+        Ok(interrupted)
+    }
+
+    pub fn interrupted_leases(&self) -> Result<HashSet<String>> {
+        let conn = self.reader();
+        let mut stmt = conn
+            .prepare("SELECT thread FROM live_leases WHERE status='interrupted_by_restart'")
+            .map_err(internal)?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(internal)?;
+        let mut ids = HashSet::new();
+        for row in rows {
+            ids.insert(row.map_err(internal)?);
+        }
+        Ok(ids)
+    }
+
+    pub fn record_send_receipt(
+        &self,
+        thread_id: &str,
+        client_key: &str,
+        message_id: &str,
+        ts: i64,
+        keep: usize,
+    ) -> Result<()> {
+        let mut conn = self.0.lock().unwrap();
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(internal)?;
+        tx.execute(
+            "INSERT OR REPLACE INTO send_receipts(thread, client_key, message_id, accepted_at)
+             VALUES(?1, ?2, ?3, ?4)",
+            params![thread_id, client_key, message_id, ts],
+        )
+        .map_err(internal)?;
+        prune_receipts_tx(&tx, keep).map_err(internal)?;
+        tx.commit().map_err(internal)?;
+        Ok(())
+    }
+
+    pub fn has_send_receipt(
+        &self,
+        thread_id: &str,
+        client_key: &str,
+        message_id: &str,
+    ) -> Result<bool> {
+        let conn = self.reader();
+        conn.query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM send_receipts
+                WHERE thread=?1 AND client_key=?2 AND message_id=?3
+            )",
+            params![thread_id, client_key, message_id],
+            |row| row.get::<_, bool>(0),
+        )
+        .map_err(internal)
+    }
+
+    pub fn prune_send_receipts(&self, keep: usize) -> Result<()> {
+        let mut conn = self.0.lock().unwrap();
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(internal)?;
+        prune_receipts_tx(&tx, keep).map_err(internal)?;
+        tx.commit().map_err(internal)?;
+        Ok(())
+    }
+}
+
+fn prune_receipts_tx(tx: &Transaction<'_>, keep: usize) -> rusqlite::Result<()> {
+    tx.execute(
+        "DELETE FROM send_receipts
+         WHERE rowid NOT IN (
+             SELECT rowid FROM send_receipts ORDER BY accepted_at DESC, rowid DESC LIMIT ?1
+         )",
+        [keep as i64],
+    )?;
+    Ok(())
 }
 
 fn migrate_internal(conn: &mut Connection) -> rusqlite::Result<()> {

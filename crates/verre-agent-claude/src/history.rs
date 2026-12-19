@@ -3,7 +3,7 @@ use std::{
     fs::{self, File},
     io::{self, BufRead, BufReader},
     path::{Path, PathBuf},
-    time::UNIX_EPOCH,
+    time::{Instant, UNIX_EPOCH},
 };
 
 use memchr::memmem;
@@ -140,6 +140,7 @@ pub(crate) fn has_native_name(root: &Path, id: &str) -> Result<bool> {
 }
 
 pub(crate) fn read(root: &Path, id: &str) -> Result<Transcript> {
+    let started = Instant::now();
     let path = locate(root, id)?.ok_or_else(not_found)?;
     let file = open_optional(&path)
         .map_err(io_error)?
@@ -174,6 +175,7 @@ pub(crate) fn read(root: &Path, id: &str) -> Result<Transcript> {
         agents.push((depth, sidechain, parent));
     }
     agents.sort_unstable();
+    let sidechain_count = agents.len();
     for (_, sidechain, parent) in agents {
         if transcript.rewound_calls.contains(&parent) {
             continue;
@@ -182,6 +184,14 @@ pub(crate) fn read(root: &Path, id: &str) -> Result<Transcript> {
             transcript.read(file, Some(&parent)).map_err(io_error)?;
         }
     }
+    transcript.flush();
+    tracing::debug!(
+        session_id = id,
+        sidechains = sidechain_count,
+        items = transcript.items.len(),
+        elapsed_ms = started.elapsed().as_millis() as u64,
+        "read Claude session history"
+    );
     let usage = transcript.usage.finish();
     Ok(Transcript {
         items: transcript.items,
@@ -452,6 +462,12 @@ impl HistoryTranscript {
                     .extend(string(block, "id").map(str::to_owned));
             }
         }
+    }
+
+    fn flush(&mut self) {
+        let mut events = Vec::new();
+        self.timeline.flush_dirty_calls(&mut events);
+        self.apply(&mut events);
     }
 
     fn apply(&mut self, events: &mut Vec<SessionEvent>) {
@@ -1398,5 +1414,89 @@ mod tests {
             Some(123_456)
         );
         assert_eq!(recorded.usage.total.unwrap().context_window, Some(123_456));
+    }
+
+    #[test]
+    fn large_and_nested_sidechains_materialize_once_with_preserved_order() {
+        let root = tempfile::tempdir().unwrap();
+        let id = "20000000-0000-4000-8000-000000000002";
+        let project = root.path().join("project");
+        let subagents = project.join(id).join("subagents");
+        fs::create_dir_all(&subagents).unwrap();
+        let main_rows = [
+            json!({"type":"user","uuid":"u1","message":{"content":"Run deep subagents"}}),
+            json!({"type":"assistant","uuid":"a1","message":{"id":"m1","content":[
+                {"type":"tool_use","id":"outer-call","name":"Agent","input":{"description":"Outer"}}
+            ]}}),
+            json!({"type":"user","uuid":"r1","toolUseResult":{"agentId":"outer"},"message":{"content":[
+                {"type":"tool_result","tool_use_id":"outer-call","content":"outer done"}
+            ]}}),
+        ];
+        fs::write(
+            project.join(format!("{id}.jsonl")),
+            main_rows
+                .iter()
+                .map(|row| format!("{row}\n"))
+                .collect::<String>(),
+        )
+        .unwrap();
+
+        let mut outer_rows = String::new();
+        for i in 0..300 {
+            outer_rows.push_str(&format!(
+                "{}\n",
+                json!({"type":"assistant","uuid":format!("o-{i}"),"isSidechain":true,"message":{"id":format!("om-{i}"),"content":[
+                    {"type":"text","text":format!("step-{i}")}
+                ]}})
+            ));
+        }
+        outer_rows.push_str(&format!(
+            "{}\n{}\n",
+            json!({"type":"assistant","uuid":"o-nest","isSidechain":true,"message":{"id":"om-nest","content":[
+                {"type":"tool_use","id":"inner-call","name":"Agent","input":{"description":"Inner"}}
+            ]}}),
+            json!({"type":"user","uuid":"o-nest-res","isSidechain":true,"toolUseResult":{"agentId":"inner"},"message":{"content":[
+                {"type":"tool_result","tool_use_id":"inner-call","content":"inner done"}
+            ]}}),
+        ));
+        fs::write(subagents.join("agent-outer.jsonl"), outer_rows).unwrap();
+        fs::write(
+            subagents.join("agent-outer.meta.json"),
+            r#"{"toolUseId":"outer-call","spawnDepth":1}"#,
+        )
+        .unwrap();
+
+        let mut inner_rows = String::new();
+        for i in 0..300 {
+            inner_rows.push_str(&format!(
+                "{}\n",
+                json!({"type":"assistant","uuid":format!("i-{i}"),"isSidechain":true,"message":{"id":format!("im-{i}"),"content":[
+                    {"type":"text","text":format!("inner-{i}")}
+                ]}})
+            ));
+        }
+        fs::write(subagents.join("agent-inner.jsonl"), inner_rows).unwrap();
+        fs::write(
+            subagents.join("agent-inner.meta.json"),
+            r#"{"toolUseId":"inner-call","spawnDepth":2}"#,
+        )
+        .unwrap();
+
+        let transcript = read(root.path(), id).unwrap();
+        let outer = call(&transcript, "outer-call");
+        assert_eq!(outer.status, ToolStatus::Completed);
+        let outer_children = outer.output.as_ref().unwrap()["subagentItems"]
+            .as_array()
+            .unwrap();
+        assert_eq!(outer_children.len(), 301);
+        assert_eq!(outer_children[0]["kind"]["text"], "step-0");
+        assert_eq!(outer_children[299]["kind"]["text"], "step-299");
+        assert_eq!(outer_children[300]["id"], "inner-call");
+        let inner_children = outer_children[300]["kind"]["output"]["subagentItems"]
+            .as_array()
+            .unwrap();
+        assert_eq!(inner_children.len(), 300);
+        assert_eq!(inner_children[0]["kind"]["text"], "inner-0");
+        assert_eq!(inner_children[299]["kind"]["text"], "inner-299");
     }
 }

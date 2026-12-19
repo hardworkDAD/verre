@@ -3,9 +3,7 @@ use std::{future::Future, net::SocketAddrV4, time::Duration};
 use reqwest::{redirect::Policy, Client, StatusCode};
 use verre_proto::rpc::AuthSession;
 
-pub(crate) const AUTO_UNAVAILABLE: &str = "SSH_LOGIN_UNAVAILABLE";
-pub(crate) const MANUAL_REJECTED: &str = "SSH_TOKEN_REJECTED";
-pub(crate) const MANUAL_UNAVAILABLE: &str = "SSH_TOKEN_UNAVAILABLE";
+use crate::error::RemoteError;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_RESPONSE_BYTES: usize = 1024;
@@ -17,14 +15,23 @@ enum ExchangeError {
     Unexpected,
 }
 
-pub(crate) async fn sign_in<F, Fut>(
+pub fn valid_ssh_ticket(ticket: &str) -> bool {
+    ticket.strip_prefix("ssh_").is_some_and(|secret| {
+        secret.len() == 64
+            && secret
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    })
+}
+
+pub async fn sign_in<F, Fut>(
     address: SocketAddrV4,
     manual: Option<&str>,
     mut fresh_ticket: F,
-) -> Result<String, String>
+) -> Result<String, RemoteError>
 where
     F: FnMut() -> Fut,
-    Fut: Future<Output = Result<String, String>>,
+    Fut: Future<Output = Result<String, RemoteError>>,
 {
     let client = Client::builder()
         .no_proxy()
@@ -34,21 +41,19 @@ where
         .build()
         .map_err(|_| {
             if manual.is_some() {
-                MANUAL_UNAVAILABLE
+                RemoteError::ManualTokenUnavailable
             } else {
-                AUTO_UNAVAILABLE
+                RemoteError::AutoLoginUnavailable
             }
-            .to_owned()
         })?;
     let endpoint = format!("http://{address}/api/auth/local");
     if let Some(token) = manual {
         return exchange(&client, &endpoint, token).await.map_err(|error| {
             if error == ExchangeError::Rejected {
-                MANUAL_REJECTED
+                RemoteError::ManualTokenRejected
             } else {
-                MANUAL_UNAVAILABLE
+                RemoteError::ManualTokenUnavailable
             }
-            .to_owned()
         });
     }
 
@@ -60,9 +65,9 @@ where
             let ticket = fresh_ticket().await?;
             exchange(&client, &endpoint, &ticket)
                 .await
-                .map_err(|_| AUTO_UNAVAILABLE.to_owned())
+                .map_err(|_| RemoteError::AutoLoginUnavailable)
         }
-        Err(ExchangeError::Unexpected) => Err(AUTO_UNAVAILABLE.to_owned()),
+        Err(ExchangeError::Unexpected) => Err(RemoteError::AutoLoginUnavailable),
     }
 }
 
@@ -103,7 +108,7 @@ async fn exchange(client: &Client, endpoint: &str, token: &str) -> Result<String
     Ok(result.session)
 }
 
-pub(crate) fn seed_session_script(origin: &str, session: &str) -> String {
+pub fn seed_session_script(origin: &str, session: &str) -> String {
     let origin = serde_json::to_string(origin).expect("serialize origin string");
     let session = serde_json::to_string(session).expect("serialize session string");
     format!(
@@ -178,6 +183,14 @@ mod tests {
         (address, task)
     }
 
+    #[test]
+    fn validates_ssh_ticket_format() {
+        assert!(valid_ssh_ticket(&format!("ssh_{}", "a".repeat(64))));
+        assert!(!valid_ssh_ticket(&format!("ssh_{}", "A".repeat(64))));
+        assert!(!valid_ssh_ticket(&format!("ssh_{}", "a".repeat(63))));
+        assert!(!valid_ssh_ticket(&"a".repeat(64)));
+    }
+
     #[tokio::test]
     async fn refreshes_ticket_after_denial_or_lost_response_without_reusing_it() {
         for replies in [&[UNAUTHORIZED, OK][..], &[&b""[..], OK][..]] {
@@ -204,7 +217,7 @@ mod tests {
         })
         .await
         .unwrap_err();
-        assert_eq!(error, AUTO_UNAVAILABLE);
+        assert_eq!(error, RemoteError::AutoLoginUnavailable);
         assert_eq!(count, 2);
         assert_eq!(server.await.unwrap(), ["test-ticket-1", "test-ticket-2"]);
     }
@@ -212,14 +225,14 @@ mod tests {
     #[tokio::test]
     async fn manual_exchange_uses_one_request_and_does_not_follow_redirects() {
         for (replies, expected) in [
-            (&[UNAUTHORIZED][..], MANUAL_REJECTED),
-            (&[REDIRECT][..], MANUAL_UNAVAILABLE),
+            (&[UNAUTHORIZED][..], RemoteError::ManualTokenRejected),
+            (&[REDIRECT][..], RemoteError::ManualTokenUnavailable),
         ] {
             let (addr, server) = fixture(replies).await;
             let error = sign_in(
                 addr,
                 Some("test-manual"),
-                || -> future::Ready<Result<String, String>> {
+                || -> future::Ready<Result<String, RemoteError>> {
                     panic!("manual login must not request a ticket")
                 },
             )

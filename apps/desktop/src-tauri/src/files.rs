@@ -128,7 +128,8 @@ pub async fn open_ssh_host(
 ) -> Result<(), String> {
     require_local_window(&window)?;
     let destination = destination.trim().to_owned();
-    let target = super::ssh::Target::new(destination.clone(), verre_port)?;
+    let target = verre_remote::Target::new(destination.clone(), verre_port)
+        .map_err(verre_remote::RemoteError::into_ui_message)?;
     let host = format!("{destination}:{verre_port}");
     let label = host_window_label("ssh-host", &host);
     let app = window.app_handle();
@@ -141,21 +142,18 @@ pub async fn open_ssh_host(
     {
         return Err("Paste the local token from the remote Verre server's startup link".into());
     }
-    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+    let tunnel = target
+        .start_tunnel()
         .await
-        .map_err(|error| format!("Could not bind a local SSH tunnel: {error}"))?;
-    let address = listener.local_addr().map_err(|error| error.to_string())?;
-    target.check(address).await?;
+        .map_err(verre_remote::RemoteError::into_ui_message)?;
     if let Some(existing) = app.get_webview_window(&label) {
         return focus_host(&existing);
     }
-    let std::net::SocketAddr::V4(address) = address else {
-        return Err("Expected an IPv4 SSH listener".into());
-    };
+    let address = tunnel.address();
     let manual = (!token.is_empty()).then_some(token);
-    let forwarding = target.clone();
-    let task = TunnelTask(tokio::spawn(super::ssh::serve(listener, forwarding)).abort_handle());
-    let session = super::ssh_auth::sign_in(address, manual, || target.ticket()).await?;
+    let session = verre_remote::sign_in(address, manual, || target.ticket())
+        .await
+        .map_err(verre_remote::RemoteError::into_ui_message)?;
     if let Some(existing) = app.get_webview_window(&label) {
         return focus_host(&existing);
     }
@@ -164,24 +162,10 @@ pub async fn open_ssh_host(
     let remote = open_host_window(app, &label, &format!("SSH · {host}"), url, Some(&session))?;
     remote.on_window_event(move |event| {
         if matches!(event, tauri::WindowEvent::Destroyed) {
-            task.stop();
+            tunnel.stop();
         }
     });
     Ok(())
-}
-
-struct TunnelTask(tokio::task::AbortHandle);
-
-impl TunnelTask {
-    fn stop(&self) {
-        self.0.abort();
-    }
-}
-
-impl Drop for TunnelTask {
-    fn drop(&mut self) {
-        self.stop();
-    }
 }
 
 fn host_window_label(prefix: &str, address: &str) -> String {
@@ -214,7 +198,7 @@ fn open_host_window(
     let builder = if let Some(session) = session {
         // SSH windows use the web picker and drag/drop buffers, not Windows local paths.
         builder.disable_drag_drop_handler().initialization_script(
-            super::ssh_auth::seed_session_script(&origin.ascii_serialization(), session),
+            verre_remote::seed_session_script(&origin.ascii_serialization(), session),
         )
     } else {
         builder

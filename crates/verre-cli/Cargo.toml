@@ -13,6 +13,7 @@ claude = ["verre-core/claude"]
 codex = ["verre-core/codex"]
 acp = ["verre-core/acp"]
 antigravity-store = ["verre-core/antigravity-store"]
+voice = ["verre-core/voice"]
 
 [[bin]]
 name = "verre"
@@ -23,6 +24,8 @@ clap = { version = "4", features = ["derive"] }
 open = "5"
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", default-features = false, features = ["env-filter", "fmt", "std"] }
 verre-agent-api = { path = "../verre-agent-api" }
 verre-core = { path = "../verre-core" }
 verre-proto = { path = "../verre-proto" }

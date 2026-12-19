@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     future::Future,
     path::Path,
     sync::{
@@ -62,6 +62,7 @@ pub struct Core {
     voice: VoiceManager,
     storage_change: Mutex<()>,
     pub(crate) idle_options: std::sync::Mutex<crate::sessions::IdleOptionReads>,
+    pub(crate) interrupted_threads: std::sync::Mutex<HashSet<String>>,
     agent_config_epochs: std::sync::Mutex<HashMap<String, u64>>,
     /// When cached options were last checked against their agent, by `option_key`.
     options_checked: std::sync::Mutex<HashMap<String, std::time::Instant>>,
@@ -113,6 +114,23 @@ impl Core {
             }
         }
         let external_rate_limits = rate_limits::load(home.root()).unwrap_or_default();
+        match store.reconcile_interrupted_leases(crate::now()) {
+            Ok(reconciled) => {
+                for thread_id in reconciled {
+                    tracing::warn!(
+                        thread_id = %thread_id,
+                        "reconciled active session lease interrupted by previous core restart"
+                    );
+                    home.log(&format!(
+                        "Reconciled interrupted session {thread_id} after core restart"
+                    ));
+                }
+            }
+            Err(error) => home.log(&format!(
+                "Could not reconcile interrupted session leases: {error}"
+            )),
+        }
+        let interrupted_threads = store.interrupted_leases().unwrap_or_default();
         Arc::new(Self {
             home,
             registry: RwLock::new(Arc::new(registry)),
@@ -143,6 +161,7 @@ impl Core {
             voice: VoiceManager::default(),
             storage_change: Mutex::new(()),
             idle_options: Default::default(),
+            interrupted_threads: std::sync::Mutex::new(interrupted_threads),
             agent_config_epochs: Default::default(),
             options_checked: Default::default(),
             updater: RwLock::new(Arc::new(GithubReleasesUpdater)),
@@ -1450,6 +1469,10 @@ impl Core {
     pub(crate) fn overlay_with_live(&self, mut thread: ThreadSummary) -> ThreadSummary {
         if let Some(actor) = self.sessions.get(&thread.id) {
             actor.live_overlay_into(&mut thread);
+        } else if !thread.live && self.is_interrupted_by_restart(&thread.id) {
+            thread.status = ThreadStatus::Error;
+            thread.unseen_failure_id =
+                Some(crate::sessions::receipts::restart_failure_id(&thread.id));
         }
         self.overlay(thread)
     }
@@ -1526,13 +1549,22 @@ impl Core {
         &self,
         params: ThreadAcknowledgeFailureParams,
     ) -> Result<ThreadSummary> {
+        let cleared_restart =
+            self.acknowledge_restart_interruption(&params.thread_id, &params.failure_id);
         if let Some(thread) = self.sessions.get(&params.thread_id) {
             return Ok(thread.acknowledge_failure(&params.failure_id));
         }
-        self.store
+        let summary = self
+            .store
             .get(&params.thread_id)?
             .map(|thread| self.overlay_with_live(thread))
-            .ok_or_else(|| not_found("Unknown thread"))
+            .ok_or_else(|| not_found("Unknown thread"))?;
+        if cleared_restart {
+            self.publish(ServerEvent::ThreadsUpserted {
+                threads: vec![summary.clone()],
+            });
+        }
+        Ok(summary)
     }
 
     pub(crate) fn archive_candidates(
@@ -2044,6 +2076,9 @@ impl Core {
         let _ = tokio::task::spawn_blocking(move || {
             core.record_title_bases();
             core.home.prune_raw();
+            let _ = core
+                .store
+                .prune_send_receipts(crate::sessions::receipts::MAX_PERSISTED_RECEIPTS);
             match core.store.compact_if_wasteful() {
                 Ok(0) => {}
                 Ok(bytes) => core
