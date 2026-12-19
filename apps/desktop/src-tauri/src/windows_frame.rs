@@ -14,8 +14,9 @@ use windows::Win32::{
         Input::KeyboardAndMouse::ReleaseCapture,
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::{
-            GetCursorPos, IsZoomed, PostMessageW, HTTOP, HTTOPLEFT, HTTOPRIGHT, SC_MAXIMIZE,
-            SC_MINIMIZE, SC_RESTORE, WM_NCACTIVATE, WM_NCDESTROY, WM_NCLBUTTONDOWN, WM_SYSCOMMAND,
+            GetCursorPos, GetWindowLongW, IsZoomed, PostMessageW, SetWindowLongW, GWL_STYLE, HTTOP,
+            HTTOPLEFT, HTTOPRIGHT, SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE, WM_NCACTIVATE,
+            WM_NCDESTROY, WM_NCLBUTTONDOWN, WM_SYSCOMMAND, WS_CLIPCHILDREN,
         },
     },
 };
@@ -50,14 +51,26 @@ unsafe extern "system" fn frameless_anti_flicker_proc(
     unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
 }
 
+fn with_clip_children_style(style: i32) -> i32 {
+    style | WS_CLIPCHILDREN.0 as i32
+}
+
 pub(crate) fn install(window: &WebviewWindow) {
     let target = window.clone();
     let _ = window.run_on_main_thread(move || {
         if let Ok(handle) = target.hwnd() {
-            // SAFETY: Live top-level HWND owned by the main thread; subclass ID is unique to Verre.
+            let hwnd = HWND(handle.0);
+            // SAFETY: Live top-level HWND owned by the main thread; adding WS_CLIPCHILDREN keeps
+            // parent WM_ERASEBKGND/WM_PAINT from overpainting the WebView2 child HWND, and the
+            // subclass ID is unique to Verre.
             unsafe {
+                let style = GetWindowLongW(hwnd, GWL_STYLE);
+                let next_style = with_clip_children_style(style);
+                if next_style != style {
+                    let _ = SetWindowLongW(hwnd, GWL_STYLE, next_style);
+                }
                 let _ = SetWindowSubclass(
-                    HWND(handle.0),
+                    hwnd,
                     Some(frameless_anti_flicker_proc),
                     FRAMELESS_SUBCLASS_ID,
                     0,
@@ -182,6 +195,14 @@ pub(crate) fn system_prefers_dark() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clip_children_bit_is_added_idempotently() {
+        let base = 0x14CF_0000_u32 as i32;
+        let clipped = with_clip_children_style(base);
+        assert_ne!(clipped & WS_CLIPCHILDREN.0 as i32, 0);
+        assert_eq!(with_clip_children_style(clipped), clipped);
+    }
 
     #[test]
     fn toggle_maximize_selects_native_syscommand() {

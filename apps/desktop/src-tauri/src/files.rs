@@ -224,11 +224,11 @@ pub fn sync_host_window_theme(
     }
     let parsed = parse_host_window_theme(theme, background)?;
     if let Some(windows) = window.try_state::<super::HostWindows>() {
-        windows
-            .0
-            .lock()
-            .unwrap()
-            .insert(label.to_owned(), parsed.clone());
+        let mut map = windows.0.lock().unwrap();
+        if map.get(label) == Some(&parsed) {
+            return Ok(());
+        }
+        map.insert(label.to_owned(), parsed.clone());
     }
     super::apply_window_theme(&window, &parsed);
     Ok(())
@@ -496,7 +496,6 @@ fn open_host_window(
             .unwrap()
             .insert(label.to_owned(), initial_theme.clone());
     }
-    super::apply_window_theme(&window, &initial_theme);
     #[cfg(target_os = "windows")]
     {
         super::watch_window_state(&window);
@@ -518,7 +517,9 @@ fn open_host_window(
                 .try_state::<super::HostWindows>()
                 .and_then(|windows| windows.0.lock().unwrap().get(&window_label).cloned())
                 .unwrap_or_default();
-            let _ = target.set_background_color(super::window_background(&current));
+            if super::tracks_system_background(&current) {
+                let _ = target.set_background_color(super::window_background(&current));
+            }
         }
         WindowEvent::Destroyed => {
             if let Some(windows) = target.try_state::<super::HostWindows>() {

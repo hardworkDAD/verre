@@ -342,7 +342,10 @@ fn core_window(
             let target = window.clone();
             window.on_window_event(move |event| {
                 if matches!(event, WindowEvent::ThemeChanged(_)) {
-                    let _ = target.set_background_color(window_background(&theme.borrow()));
+                    let current = theme.borrow();
+                    if tracks_system_background(&current) {
+                        let _ = target.set_background_color(window_background(&current));
+                    }
                 }
             });
         }
@@ -411,6 +414,10 @@ fn core_window(
         });
     }
     Ok(window)
+}
+
+pub(crate) fn tracks_system_background(theme: &WindowTheme) -> bool {
+    theme.background.is_none() && theme.theme.is_none()
 }
 
 pub(crate) fn apply_window_theme(window: &WebviewWindow, theme: &WindowTheme) {

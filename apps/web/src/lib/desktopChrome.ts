@@ -142,12 +142,16 @@ export const minimizeWindow = () => invokeWindow("minimize");
 export const toggleMaximizeWindow = () => invokeWindow("toggle_maximize");
 export const closeWindow = () => invokeWindow("close");
 
+let lastAppliedZoom: number | null = null;
+
 export async function setDesktopZoom(factor: number): Promise<boolean> {
   if (!isLocalDesktopChrome()) return false;
+  if (lastAppliedZoom === factor) return true;
   const invoke = window.__TAURI_INTERNALS__?.invoke;
   if (!invoke) return false;
   try {
     await invoke("plugin:webview|set_webview_zoom", { label: "main", value: factor });
+    lastAppliedZoom = factor;
     document.documentElement.style.setProperty("--desktop-zoom", String(factor));
     return true;
   } catch {
