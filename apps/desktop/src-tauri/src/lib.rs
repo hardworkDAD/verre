@@ -45,6 +45,9 @@ pub(crate) struct CoreShutdown(pub(crate) Mutex<Option<ShutdownHandle>>);
 
 pub(crate) struct MainTheme(pub(crate) Option<tokio::sync::watch::Receiver<WindowTheme>>);
 
+#[cfg(target_os = "windows")]
+pub(crate) struct PendingMainReveal(pub(crate) AtomicBool);
+
 #[derive(Default)]
 pub(crate) struct HostWindows(pub(crate) Mutex<std::collections::HashMap<String, WindowTheme>>);
 
@@ -278,8 +281,12 @@ fn core_window(
         .map(|theme| theme.borrow_and_update().clone())
         .unwrap_or_default();
     let show_on_start = !autostart::launched_at_login();
+    #[cfg(target_os = "windows")]
+    let initial_visible = false;
+    #[cfg(not(target_os = "windows"))]
+    let initial_visible = show_on_start;
     let builder = window_builder(app, WebviewUrl::External(url), tag)
-        .visible(show_on_start)
+        .visible(initial_visible)
         .theme(native_theme(initial_theme.theme.as_deref()));
     let builder = if let Some(background) = window_background(&initial_theme) {
         builder.background_color(background)
@@ -336,8 +343,23 @@ fn core_window(
     watch_window_state(&window);
     #[cfg(target_os = "windows")]
     {
+        app.manage(PendingMainReveal(AtomicBool::new(show_on_start)));
         allow_loopback_microphone(&window, allowed_mic_origin);
         windows_frame::install(&window);
+        if show_on_start {
+            let reveal = window.clone();
+            let reveal_app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(600)).await;
+                let should_show = reveal_app
+                    .try_state::<PendingMainReveal>()
+                    .is_some_and(|pending| pending.0.swap(false, Ordering::AcqRel));
+                if should_show && !reveal.is_visible().unwrap_or(true) {
+                    let _ = reveal.show();
+                    let _ = reveal.set_focus();
+                }
+            });
+        }
         if let Some(theme) = handle.theme_rx.clone() {
             let target = window.clone();
             window.on_window_event(move |event| {
@@ -1030,6 +1052,10 @@ fn build_tray(
 }
 
 fn show_main_window(app: &AppHandle) {
+    #[cfg(target_os = "windows")]
+    if let Some(pending) = app.try_state::<PendingMainReveal>() {
+        pending.0.store(false, Ordering::Release);
+    }
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let _ = window.unminimize();
         let _ = window.show();

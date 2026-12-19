@@ -334,8 +334,24 @@ pub fn window_control(window: WebviewWindow, action: String) -> Result<serde_jso
             window.is_fullscreen().map_err(|e| e.to_string())?,
         )),
         WindowControlAction::Ready => {
-            if is_host && !window.is_visible().unwrap_or(true) {
-                let _ = window.show();
+            if is_host {
+                if !window.is_visible().unwrap_or(true) {
+                    let _ = window.show();
+                }
+            } else {
+                #[cfg(target_os = "windows")]
+                {
+                    let should_show =
+                        window
+                            .try_state::<super::PendingMainReveal>()
+                            .is_some_and(|pending| {
+                                pending.0.swap(false, std::sync::atomic::Ordering::AcqRel)
+                            });
+                    if should_show && !window.is_visible().unwrap_or(true) {
+                        let _ = window.show();
+                        let _ = window.set_focus();
+                    }
+                }
             }
             #[cfg(target_os = "windows")]
             let maximized = super::windows_frame::is_maximized(&window);

@@ -130,8 +130,14 @@ async function invokeWindow(cmd: string): Promise<unknown> {
   }
 }
 
-if (state.hostWindow && state.chrome === "custom") {
-  void invokeWindow("ready").then((maximized) => {
+let readySignaled = false;
+
+/** Tells the Windows frameless desktop shell that the first themed frame has mounted so it can
+ * reveal the window cleanly without a blank startup flash. Safe to call multiple times. */
+export function signalDesktopReady(): Promise<void> {
+  if (readySignaled || state.chrome !== "custom") return Promise.resolve();
+  readySignaled = true;
+  return invokeWindow("ready").then((maximized) => {
     if (typeof maximized === "boolean") setWindowState({ maximized });
   });
 }

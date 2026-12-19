@@ -7,6 +7,7 @@ import { loadDesktopRecovery } from "./state/store";
 import { App } from "./App";
 import { takePairingCode } from "./components/PairingPage";
 import { ensureLocale } from "./i18n";
+import { signalDesktopReady } from "./lib/desktopChrome";
 import { applyLanguage, applyTheme, resolvedLanguage, usePrefs } from "./state/prefs";
 
 applyTheme();
@@ -27,3 +28,4 @@ createRoot(document.getElementById("root")!).render(
     <App pairingCode={pairingCode} localToken={localToken} />
   </StrictMode>,
 );
+setTimeout(() => void signalDesktopReady(), 0);

@@ -78,10 +78,13 @@ describe("desktopChrome", () => {
     expect(mod.canPickSystemFolder()).toBe(true);
     expect(mod.canOpenRemoteHost()).toBe(true);
 
+    await mod.signalDesktopReady();
+    await mod.signalDesktopReady();
     await mod.minimizeWindow();
     await mod.toggleMaximizeWindow();
     await mod.startWindowResize("north");
     expect(calls).toEqual([
+      { cmd: "window_control", args: { action: "ready" } },
       { cmd: "window_control", args: { action: "minimize" } },
       { cmd: "window_control", args: { action: "toggle_maximize" } },
       { cmd: "window_control", args: { action: "resize_north" } },
@@ -100,7 +103,7 @@ describe("desktopChrome", () => {
         return undefined;
       },
     });
-    await Promise.resolve();
+    await mod.signalDesktopReady();
 
     expect(dataset.chrome).toBe("custom");
     expect(mod.getDesktopChrome()).toMatchObject({
