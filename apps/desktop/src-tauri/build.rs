@@ -1,6 +1,8 @@
 fn main() {
     for path in [
         "tauri.conf.json",
+        "capabilities",
+        "permissions",
         "icons",
         "icons/icon.ico",
         "icons/icon.png",

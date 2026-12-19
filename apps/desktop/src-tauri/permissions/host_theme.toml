@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-sync-window-theme"
+description = "Sync a remote host window's native title bar and background color with its active UI theme."
+commands.allow = ["sync_host_window_theme"]

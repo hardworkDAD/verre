@@ -1,13 +1,59 @@
 use tauri::{
     ipc::{InvokeBody, Request},
     webview::NewWindowResponse,
-    AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_dialog::DialogExt;
+use verre_core::WindowTheme;
 
 use super::{open_external, require_local_window};
 
 const MAX_DOWNLOAD_BYTES: usize = 32 * 1024 * 1024;
+const HOST_THEME_SYNC_SCRIPT: &str = r#"(() => {
+    if (window.top !== window) return;
+    let last = "";
+    let observedMeta = null;
+    const read = () => {
+        const meta = document.querySelector('meta[name="theme-color"]');
+        const raw = meta ? (meta.getAttribute("content") || "").trim() : "";
+        const background = /^#[0-9a-f]{6}$/i.test(raw) ? raw.toLowerCase() : null;
+        const dark = Boolean(document.documentElement && document.documentElement.classList.contains("dark"));
+        return { theme: dark ? "dark" : "light", background };
+    };
+    const sync = () => {
+        const invoke = window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke;
+        if (!invoke) return;
+        const next = read();
+        const key = `${next.theme}:${next.background || ""}`;
+        if (key === last) return;
+        last = key;
+        void invoke("sync_host_window_theme", next).catch(() => {});
+    };
+    const observeMeta = () => {
+        const meta = document.querySelector('meta[name="theme-color"]');
+        if (meta && meta !== observedMeta) {
+            observedMeta = meta;
+            new MutationObserver(sync).observe(meta, { attributes: true, attributeFilter: ["content"] });
+            sync();
+        }
+    };
+    const attach = () => {
+        sync();
+        if (document.documentElement) {
+            new MutationObserver(sync).observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+        }
+        observeMeta();
+        if (document.head) {
+            new MutationObserver(observeMeta).observe(document.head, { childList: true });
+        }
+    };
+    if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", attach, { once: true });
+    } else {
+        attach();
+    }
+    window.addEventListener("load", sync, { once: true });
+})();"#;
 
 fn filter_for_extension(ext: &str) -> Option<(&'static str, &'static [&'static str])> {
     match ext {
@@ -168,6 +214,64 @@ pub async fn open_ssh_host(
     Ok(())
 }
 
+#[tauri::command]
+pub fn sync_host_window_theme(
+    window: WebviewWindow,
+    theme: Option<String>,
+    background: Option<String>,
+) -> Result<(), String> {
+    let label = window.label();
+    if !is_host_window_label(label) {
+        return Err("Only available in remote host windows".into());
+    }
+    let parsed = parse_host_window_theme(theme, background)?;
+    if let Some(themes) = window.try_state::<super::HostWindowThemes>() {
+        themes
+            .0
+            .lock()
+            .unwrap()
+            .insert(label.to_owned(), parsed.clone());
+    }
+    super::apply_window_theme(&window, &parsed);
+    Ok(())
+}
+
+fn is_host_window_label(label: &str) -> bool {
+    label.starts_with("host-") || label.starts_with("ssh-host-")
+}
+
+fn parse_host_window_theme(
+    theme: Option<String>,
+    background: Option<String>,
+) -> Result<WindowTheme, String> {
+    let theme = match theme
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        Some("light") => Some("light".to_owned()),
+        Some("dark") => Some("dark".to_owned()),
+        Some("system") | None => None,
+        Some(_) => return Err("Invalid theme value".into()),
+    };
+    let background = match background
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        Some(hex)
+            if hex.strip_prefix('#').is_some_and(|digits| {
+                digits.len() == 6 && digits.bytes().all(|byte| byte.is_ascii_hexdigit())
+            }) =>
+        {
+            Some(hex.to_ascii_lowercase())
+        }
+        None => None,
+        Some(_) => return Err("Invalid background hex color".into()),
+    };
+    Ok(WindowTheme { theme, background })
+}
+
 fn host_window_label(prefix: &str, address: &str) -> String {
     let encoded: String = address.bytes().map(|byte| format!("{byte:02x}")).collect();
     format!("{prefix}-{encoded}")
@@ -176,6 +280,12 @@ fn host_window_label(prefix: &str, address: &str) -> String {
 fn focus_host(window: &WebviewWindow) -> Result<(), String> {
     let _ = window.unminimize();
     window.set_focus().map_err(|error| error.to_string())
+}
+
+fn initial_host_theme(app: &AppHandle) -> WindowTheme {
+    app.try_state::<super::MainTheme>()
+        .and_then(|state| state.0.as_ref().map(|rx| rx.borrow().clone()))
+        .unwrap_or_default()
 }
 
 fn open_host_window(
@@ -190,11 +300,19 @@ fn open_host_window(
         return Ok(existing);
     }
     let origin = url.origin();
+    let initial_theme = initial_host_theme(app);
     let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::External(url))
         .title(format!("Verre · {title}"))
         .inner_size(1100.0, 780.0)
         .min_inner_size(480.0, 520.0)
-        .center();
+        .center()
+        .theme(super::native_theme(initial_theme.theme.as_deref()))
+        .initialization_script(HOST_THEME_SYNC_SCRIPT);
+    let builder = if let Some(background) = super::window_background(&initial_theme) {
+        builder.background_color(background)
+    } else {
+        builder
+    };
     let builder = if let Some(session) = session {
         // SSH windows use the web picker and drag/drop buffers, not Windows local paths.
         builder.disable_drag_drop_handler().initialization_script(
@@ -216,7 +334,7 @@ fn open_host_window(
             builder
         }
     };
-    builder
+    let window = builder
         .on_navigation({
             let app = app.clone();
             let origin = origin.clone();
@@ -238,5 +356,66 @@ fn open_host_window(
             }
         })
         .build()
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    if let Some(themes) = app.try_state::<super::HostWindowThemes>() {
+        themes
+            .0
+            .lock()
+            .unwrap()
+            .insert(label.to_owned(), initial_theme.clone());
+    }
+    super::apply_window_theme(&window, &initial_theme);
+    let target = window.clone();
+    let window_label = label.to_owned();
+    window.on_window_event(move |event| match event {
+        #[cfg(target_os = "windows")]
+        WindowEvent::ThemeChanged(_) => {
+            let current = target
+                .try_state::<super::HostWindowThemes>()
+                .and_then(|themes| themes.0.lock().unwrap().get(&window_label).cloned())
+                .unwrap_or_default();
+            super::windows_caption::apply(&target, super::window_background(&current));
+        }
+        WindowEvent::Destroyed => {
+            if let Some(themes) = target.try_state::<super::HostWindowThemes>() {
+                themes.0.lock().unwrap().remove(&window_label);
+            }
+        }
+        _ => {}
+    });
+    Ok(window)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_window_label_check_excludes_main_window() {
+        assert!(is_host_window_label("host-616263"));
+        assert!(is_host_window_label("ssh-host-6767776b"));
+        assert!(!is_host_window_label("main"));
+        assert!(!is_host_window_label("other"));
+    }
+
+    #[test]
+    fn host_window_theme_validation_accepts_hex_and_rejects_invalid_values() {
+        assert_eq!(
+            parse_host_window_theme(Some("light".into()), Some("#F5EDD8".into())).unwrap(),
+            WindowTheme {
+                theme: Some("light".into()),
+                background: Some("#f5edd8".into()),
+            }
+        );
+        assert_eq!(
+            parse_host_window_theme(Some("system".into()), None).unwrap(),
+            WindowTheme {
+                theme: None,
+                background: None,
+            }
+        );
+        assert!(parse_host_window_theme(Some("neon".into()), None).is_err());
+        assert!(parse_host_window_theme(None, Some("red".into())).is_err());
+        assert!(parse_host_window_theme(None, Some("#12345".into())).is_err());
+    }
 }

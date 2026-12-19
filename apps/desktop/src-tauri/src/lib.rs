@@ -43,6 +43,13 @@ const MACOS_TOPBAR_HEIGHT: f64 = 48.0;
 
 pub(crate) struct CoreShutdown(pub(crate) Mutex<Option<ShutdownHandle>>);
 
+pub(crate) struct MainTheme(pub(crate) Option<tokio::sync::watch::Receiver<WindowTheme>>);
+
+#[derive(Default)]
+pub(crate) struct HostWindowThemes(
+    pub(crate) Mutex<std::collections::HashMap<String, WindowTheme>>,
+);
+
 struct LocalOrigin(String);
 
 #[cfg(not(target_os = "macos"))]
@@ -104,6 +111,7 @@ pub fn run() -> Result<()> {
             files::save_download,
             files::open_host,
             files::open_ssh_host,
+            files::sync_host_window_theme,
             ssh_install::install_ssh_host,
             ssh_config::list_ssh_aliases,
             files::desktop_recovery,
@@ -148,6 +156,8 @@ pub fn run() -> Result<()> {
                     }
                     app.manage(handle.embedded_core.clone());
                     app.manage(CoreShutdown(Mutex::new(handle.shutdown.take())));
+                    app.manage(MainTheme(handle.theme_rx.clone()));
+                    app.manage(HostWindowThemes::default());
                     let language_rx = handle.language_rx.clone();
                     let initial_lang = language_rx.as_ref().and_then(|rx| rx.borrow().clone());
                     let lang = resolve_desktop_lang(initial_lang.as_deref());
@@ -401,6 +411,15 @@ fn core_window(
     Ok(window)
 }
 
+pub(crate) fn apply_window_theme(window: &WebviewWindow, theme: &WindowTheme) {
+    let mapped = native_theme(theme.theme.as_deref());
+    let background = window_background(theme);
+    let _ = window.set_theme(mapped);
+    let _ = window.set_background_color(background);
+    #[cfg(target_os = "windows")]
+    windows_caption::apply(window, background);
+}
+
 fn parse_hex_color(hex: &str) -> Option<Color> {
     let hex = hex.strip_prefix('#')?;
     if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -410,7 +429,7 @@ fn parse_hex_color(hex: &str) -> Option<Color> {
     Some(Color(red, green, blue, 255))
 }
 
-fn window_background(theme: &WindowTheme) -> Option<Color> {
+pub(crate) fn window_background(theme: &WindowTheme) -> Option<Color> {
     theme
         .background
         .as_deref()
@@ -422,7 +441,7 @@ fn window_background(theme: &WindowTheme) -> Option<Color> {
         })
 }
 
-fn native_theme(pref: Option<&str>) -> Option<Theme> {
+pub(crate) fn native_theme(pref: Option<&str>) -> Option<Theme> {
     match pref {
         Some("dark") => Some(Theme::Dark),
         Some("light") => Some(Theme::Light),
