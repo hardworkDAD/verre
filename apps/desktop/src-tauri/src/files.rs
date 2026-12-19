@@ -274,6 +274,9 @@ pub fn window_control(window: WebviewWindow, action: String) -> Result<serde_jso
     }
     match parse_window_control_action(&action)? {
         WindowControlAction::StartDragging => {
+            #[cfg(target_os = "windows")]
+            super::windows_frame::start_dragging(&window)?;
+            #[cfg(not(target_os = "windows"))]
             window.start_dragging().map_err(|e| e.to_string())?;
             Ok(serde_json::Value::Null)
         }

@@ -374,17 +374,24 @@ fn core_window(
     }
     if let Some(mut theme) = handle.theme_rx {
         let window = window.clone();
+        let mut last = (
+            native_theme(initial_theme.theme.as_deref()),
+            window_background(&initial_theme),
+        );
         tauri::async_runtime::spawn(async move {
             while theme.changed().await.is_ok() {
-                let (mapped, background) = {
+                let next = {
                     let theme = theme.borrow_and_update();
                     (
                         native_theme(theme.theme.as_deref()),
                         window_background(&theme),
                     )
                 };
-                let _ = window.set_theme(mapped);
-                let _ = window.set_background_color(background);
+                if next != last {
+                    last = next;
+                    let _ = window.set_theme(next.0);
+                    let _ = window.set_background_color(next.1);
+                }
             }
         });
     }
