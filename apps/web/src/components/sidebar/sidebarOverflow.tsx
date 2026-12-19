@@ -1,5 +1,7 @@
 import {
+  Component,
   createContext,
+  type ErrorInfo,
   type ReactNode,
   type RefObject,
   useCallback,
@@ -11,6 +13,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { recordAppError } from "~/components/AppErrorBoundary";
 import { cn, overlayOpen } from "~/lib/utils";
 
 export const SIDEBAR_OVERFLOW_MAX_EXTRA_PX = 260;
@@ -92,6 +95,7 @@ interface SidebarOverflowActions {
   activate: (id: string, target: HTMLElement) => void;
   deactivate: (id: string, measuredWidth: number, clipped: boolean) => void;
   cancel: (id: string) => void;
+  reject: (id: string) => void;
   setPinned: (id: string, pinned: boolean) => void;
   release: (id: string) => void;
   forwardWheel: (deltaY: number, deltaX: number) => void;
@@ -115,7 +119,10 @@ export function SidebarOverflowProvider({
   const [exiting, setExiting] = useState<ExitingOverflow | null>(null);
   const activeRef = useRef<ActiveOverflow | null>(null);
   activeRef.current = active;
+  const listWidthRef = useRef(listWidth);
+  listWidthRef.current = listWidth;
   const measuredWidthsRef = useRef<Map<string, { width: number; clipped: boolean }>>(new Map());
+  const rejectedRef = useRef<Map<string, number>>(new Map());
   const exitTimerRef = useRef<number | null>(null);
 
   const clearExitTimer = useCallback(() => {
@@ -144,6 +151,7 @@ export function SidebarOverflowProvider({
   );
 
   useEffect(() => {
+    rejectedRef.current.clear();
     clearAll();
   }, [listWidth, clearAll]);
 
@@ -169,6 +177,7 @@ export function SidebarOverflowProvider({
     (id: string, target: HTMLElement) => {
       const scroller = scrollerRef.current;
       if (!scroller || !scroller.closest("[data-app-sidebar]") || overlayOpen()) return;
+      if (rejectedRef.current.get(id) === listWidthRef.current) return;
       const box = target.getBoundingClientRect();
       if (box.width <= 0 || box.height <= 0) return;
       const rect: RowRect = { left: box.left, top: box.top, width: box.width, height: box.height };
@@ -206,7 +215,15 @@ export function SidebarOverflowProvider({
     [scheduleExit],
   );
 
-  const cancel = useCallback((id: string) => {
+  const cancel = useCallback(
+    (id: string) => {
+      setActive((current) => (current?.id === id && !current.pinned ? null : current));
+    },
+    [],
+  );
+
+  const reject = useCallback((id: string) => {
+    rejectedRef.current.set(id, listWidthRef.current);
     setActive((current) => (current?.id === id && !current.pinned ? null : current));
   }, []);
 
@@ -220,6 +237,7 @@ export function SidebarOverflowProvider({
 
   const release = useCallback((id: string) => {
     measuredWidthsRef.current.delete(id);
+    rejectedRef.current.delete(id);
     setActive((current) => (current?.id === id ? null : current));
     setExiting((current) => (current?.id === id ? null : current));
   }, []);
@@ -242,11 +260,12 @@ export function SidebarOverflowProvider({
       activate,
       deactivate,
       cancel,
+      reject,
       setPinned,
       release,
       forwardWheel,
     }),
-    [isActive, activate, deactivate, cancel, setPinned, release, forwardWheel],
+    [isActive, activate, deactivate, cancel, reject, setPinned, release, forwardWheel],
   );
 
   const state = useMemo<SidebarOverflowState>(() => ({ active, exiting }), [active, exiting]);
@@ -324,39 +343,58 @@ export function SidebarOverflowPortal({
 
   if (isActive && state.active) {
     return (
-      <ActiveOverflowPill
-        rowKey={rowKey}
-        measureKey={measureKey}
-        rect={state.active.rect}
-        pinned={state.active.pinned}
-        activeHighlight={!!activeHighlight}
-        radiusClass={radiusClass}
-        measuredMapRef={measuredMapRef}
-        onCancel={actions.cancel}
-        onDeactivate={actions.deactivate}
-        onSetPinned={actions.setPinned}
-        onForwardWheel={actions.forwardWheel}
-      >
-        {children}
-      </ActiveOverflowPill>
+      <OverflowPillGuard onError={() => actions.release(rowKey)}>
+        <ActiveOverflowPill
+          rowKey={rowKey}
+          measureKey={measureKey}
+          rect={state.active.rect}
+          pinned={state.active.pinned}
+          activeHighlight={!!activeHighlight}
+          radiusClass={radiusClass}
+          measuredMapRef={measuredMapRef}
+          onReject={actions.reject}
+          onDeactivate={actions.deactivate}
+          onSetPinned={actions.setPinned}
+          onForwardWheel={actions.forwardWheel}
+        >
+          {children}
+        </ActiveOverflowPill>
+      </OverflowPillGuard>
     );
   }
 
   if (isExiting && state.exiting) {
     return (
-      <ExitingOverflowPill
-        rect={state.exiting.rect}
-        initialWidth={state.exiting.width}
-        clipped={state.exiting.clipped}
-        activeHighlight={!!activeHighlight}
-        radiusClass={radiusClass}
-      >
-        {children}
-      </ExitingOverflowPill>
+      <OverflowPillGuard onError={() => actions.release(rowKey)}>
+        <ExitingOverflowPill
+          rect={state.exiting.rect}
+          initialWidth={state.exiting.width}
+          clipped={state.exiting.clipped}
+          activeHighlight={!!activeHighlight}
+          radiusClass={radiusClass}
+        >
+          {children}
+        </ExitingOverflowPill>
+      </OverflowPillGuard>
     );
   }
 
   return null;
+}
+
+class OverflowPillGuard extends Component<{ onError: () => void; children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    recordAppError("sidebar-overflow", error, info.componentStack ?? undefined);
+    console.error("[Verre SidebarOverflow]", error, info.componentStack);
+    this.props.onError();
+  }
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
 }
 
 function ActiveOverflowPill({
@@ -367,7 +405,7 @@ function ActiveOverflowPill({
   activeHighlight,
   radiusClass,
   measuredMapRef,
-  onCancel,
+  onReject,
   onDeactivate,
   onSetPinned,
   onForwardWheel,
@@ -380,7 +418,7 @@ function ActiveOverflowPill({
   activeHighlight: boolean;
   radiusClass: string;
   measuredMapRef: RefObject<Map<string, { width: number; clipped: boolean }>> | null;
-  onCancel: (id: string) => void;
+  onReject: (id: string) => void;
   onDeactivate: (id: string, width: number, clipped: boolean) => void;
   onSetPinned: (id: string, pinned: boolean) => void;
   onForwardWheel: (deltaY: number, deltaX: number) => void;
@@ -407,12 +445,12 @@ function ActiveOverflowPill({
       viewportWidth: window.innerWidth,
     });
     if (!computed.expanded) {
-      onCancel(rowKey);
+      onReject(rowKey);
       return;
     }
     measuredMapRef?.current.set(rowKey, { width: computed.width, clipped: computed.clipped });
     setMeasured({ key: measureKey, layout: computed });
-  }, [needsMeasure, measureKey, rowKey, rect.left, rect.width, measuredMapRef, onCancel]);
+  }, [needsMeasure, measureKey, rowKey, rect.left, rect.width, measuredMapRef, onReject]);
 
   // Expand on the frame after baseWidth has committed so the CSS width transition runs smoothly.
   useEffect(() => {
