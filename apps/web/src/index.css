@@ -283,6 +283,41 @@
   backdrop-filter: blur(4px);
 }
 
+.sidebar-label-fade {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 1.25rem), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 1.25rem), transparent);
+}
+[dir="rtl"] .sidebar-label-fade {
+  -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 1.25rem), transparent);
+  mask-image: linear-gradient(to left, #000 calc(100% - 1.25rem), transparent);
+}
+
+/* Composite the translucent row tint over the opaque sidebar surface so the floating tail never
+   bleeds main-pane text through on default light/dark themes. */
+.sidebar-overflow-pill {
+  background-color: var(--sidebar);
+  background-image: linear-gradient(var(--sidebar-row-hover), var(--sidebar-row-hover));
+  box-shadow: none;
+  transition:
+    width 180ms var(--ease-out-expo),
+    opacity 130ms ease-out,
+    box-shadow 180ms var(--ease-out-expo);
+}
+.sidebar-overflow-pill[data-active="true"] {
+  background-color: var(--sidebar);
+  background-image: linear-gradient(var(--sidebar-row-active), var(--sidebar-row-active));
+}
+.sidebar-overflow-pill[data-expanded="true"] {
+  box-shadow:
+    0 4px 14px -4px rgb(0 0 0 / 16%),
+    0 0 0 1px color-mix(in srgb, var(--sidebar-border) 85%, transparent);
+}
+.dark .sidebar-overflow-pill[data-expanded="true"] {
+  box-shadow:
+    0 6px 18px -4px rgb(0 0 0 / 55%),
+    0 0 0 1px color-mix(in srgb, var(--foreground) 10%, transparent);
+}
+
 @keyframes live-tool-shine {
   from {
     background-position:

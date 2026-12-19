@@ -70,6 +70,14 @@ import {
 import { Spinner } from "../ui/primitives";
 import { useHeaderChromeClass, useSidebarBrand, useWindowDragProps } from "../WindowChrome";
 import { VerreMark } from "../VerreMark";
+import {
+  isElementTruncated,
+  shouldCancelOnRowLeave,
+  SidebarOverflowPortal,
+  SidebarOverflowProvider,
+  useSidebarOverflowActions,
+  useTruncatedLabel,
+} from "./sidebarOverflow";
 
 const PAGE = 5;
 const QUICK_KEY = "\u0000quick";
@@ -263,6 +271,7 @@ function ThreadMenuItems({ thread }: { thread: ThreadSummary }) {
 }
 
 const ThreadRow = memo(function ThreadRow({
+  rowKey,
   thread,
   active,
   now,
@@ -272,6 +281,7 @@ const ThreadRow = memo(function ThreadRow({
   onToggleChildren,
   parentId,
 }: {
+  rowKey: string;
   thread: ThreadSummary;
   active: boolean;
   now: number;
@@ -283,123 +293,215 @@ const ThreadRow = memo(function ThreadRow({
   parentId?: string;
 }) {
   const t = useT();
+  const overflow = useSidebarOverflowActions();
+  const labelRef = useRef<HTMLSpanElement>(null);
+  const contextRef = useRef<HTMLSpanElement>(null);
   const busy = needsThreadAttention(thread);
   const unread = useStore((s) => !!s.unreadCompleted[thread.id]);
+  const truncated = useTruncatedLabel(labelRef, [thread.title, context, busy, thread.pinned, thread.childCount, childrenOpen, active, unread]);
+  const openThread = () => {
+    if (!parentId) {
+      actions.navigate({ view: "thread", threadId: thread.id });
+      return;
+    }
+    actions.navigate({ view: "thread", threadId: parentId });
+    actions.openChildDrawer(thread.id, parentId);
+  };
   const toggle = (event: React.SyntheticEvent) => {
     event.preventDefault();
     event.stopPropagation();
     onToggleChildren?.(thread.id);
   };
-  return (
-    <ContextMenu content={() => <ThreadMenuItems thread={thread} />}>
-      <button
-        type="button"
-        aria-current={active ? "page" : undefined}
-        onClick={() => {
-          if (!parentId) {
-            actions.navigate({ view: "thread", threadId: thread.id });
-            return;
-          }
-          actions.navigate({ view: "thread", threadId: parentId });
-          actions.openChildDrawer(thread.id, parentId);
+  const paddingClass = cn(
+    "h-9 pe-2.5",
+    parentId ? "ps-4" : "ps-2.5",
+    inProject && (parentId ? "ps-6" : "ps-4.5"),
+  );
+  const renderArchiveAction = (alwaysVisible: boolean) =>
+    !parentId ? (
+      <span
+        role="button"
+        tabIndex={0}
+        aria-label={thread.archived ? t("thread.unarchive") : t("thread.archive")}
+        title={thread.archived ? t("thread.unarchive") : t("thread.archive")}
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          toggleThreadArchive(thread, t);
         }}
-        title={context ? `${thread.title} · ${thread.cwd ?? context}` : thread.title}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            event.stopPropagation();
+            toggleThreadArchive(thread, t);
+          }
+        }}
         className={cn(
-          rowBase,
-          "@container h-9 pe-2.5",
-          parentId ? "ps-4" : "ps-2.5",
-          inProject && (parentId ? "ps-6" : "ps-4.5"),
-          active
-            ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
-            : "text-sidebar-foreground hover:bg-sidebar-row-hover data-popup-open:bg-sidebar-row-hover",
+          "size-5 items-center justify-center rounded text-sidebar-muted-foreground outline-none hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-ring",
+          alwaysVisible ? "inline-flex" : "hidden group-focus-within/sidebar-row:inline-flex group-hover/sidebar-row:inline-flex",
+          active ? "hover:bg-sidebar-row-hover" : "hover:bg-sidebar-row-active",
         )}
       >
-        {parentId ? <CornerDownRightIcon className="size-3 shrink-0 text-sidebar-muted-foreground/60" /> : null}
-        <span
+        {thread.archived ? <ArchiveRestoreIcon className="size-3.5" /> : <ArchiveIcon className="size-3.5" />}
+      </span>
+    ) : null;
+  const renderChildrenControl = (alwaysVisible: boolean) =>
+    thread.childCount > 0 && onToggleChildren ? (
+      <span
+        role="button"
+        tabIndex={0}
+        aria-expanded={!!childrenOpen}
+        aria-label={childrenOpen ? t("sidebar.hideChildren") : t("sidebar.showChildren")}
+        title={`${t("sidebar.children", { n: thread.childCount })} · ${childrenOpen ? t("sidebar.hideChildren") : t("sidebar.showChildren")}`}
+        onClick={toggle}
+        onKeyDown={(event) => (event.key === "Enter" || event.key === " ") && toggle(event)}
+        className={cn(
+          "h-5 shrink-0 items-center gap-0.5 rounded px-1 text-[11px] tabular-nums text-sidebar-muted-foreground/80 outline-none transition-opacity hover:bg-sidebar-row-active hover:text-sidebar-foreground focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-ring",
+          alwaysVisible || childrenOpen
+            ? "inline-flex"
+            : "hidden group-focus-within/sidebar-row:inline-flex group-hover/sidebar-row:inline-flex pointer-coarse:inline-flex",
+        )}
+      >
+        <ChevronDownIcon className={cn("size-3 transition-transform", !childrenOpen && "-rotate-90")} />
+        {thread.childCount}
+      </span>
+    ) : thread.childCount > 0 ? (
+      <span
+        className="inline-flex shrink-0 items-center gap-0.5 text-[11px] tabular-nums text-sidebar-muted-foreground/80"
+        title={t("sidebar.children", { n: thread.childCount })}
+      >
+        <CornerDownRightIcon className="size-3" />
+        {thread.childCount}
+      </span>
+    ) : null;
+  const measureKey = `${thread.title}\0${context ?? ""}\0${busy ? 1 : 0}\0${thread.pinned ? 1 : 0}\0${thread.childCount}\0${childrenOpen ? 1 : 0}\0${unread ? 1 : 0}\0${active ? 1 : 0}`;
+  const hoverExpandedTooltip = context ? `${thread.title} · ${thread.cwd ?? context}` : thread.title;
+  const tryActivateOverflow = (event: React.PointerEvent<HTMLButtonElement>) => {
+    if (event.pointerType === "touch" || overflow?.isActive(rowKey)) return;
+    if (truncated || isElementTruncated(labelRef.current) || isElementTruncated(contextRef.current)) {
+      overflow?.activate(rowKey, event.currentTarget);
+    }
+  };
+  return (
+    <>
+      <ContextMenu content={() => <ThreadMenuItems thread={thread} />}>
+        <button
+          type="button"
+          aria-current={active ? "page" : undefined}
+          onClick={openThread}
+          onPointerEnter={tryActivateOverflow}
+          onPointerMove={tryActivateOverflow}
+          onPointerLeave={(event) => {
+            if (shouldCancelOnRowLeave(event.relatedTarget)) overflow?.cancel(rowKey);
+          }}
+          title={hoverExpandedTooltip}
           className={cn(
-            "flex shrink-0 items-center transition-opacity",
-            !active && !busy && !unread && "opacity-60 group-focus-within/sidebar-row:opacity-100 group-hover/sidebar-row:opacity-100",
+            rowBase,
+            "@container",
+            paddingClass,
+            active
+              ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
+              : "text-sidebar-foreground hover:bg-sidebar-row-hover data-popup-open:bg-sidebar-row-hover",
           )}
         >
-          <AgentIcon agentId={thread.agentId} className="size-4" />
-        </span>
-        <span
-          className={cn(
-            "min-w-0 flex-1 truncate text-start text-sm",
-            active || busy || unread ? "font-medium text-sidebar-foreground" : "text-sidebar-foreground/80 group-hover/sidebar-row:text-sidebar-foreground",
-            thread.archived && "italic",
-          )}
-        >
-          {thread.title}
-        </span>
-        {context ? <span className="max-w-[35%] shrink truncate text-xs text-sidebar-muted-foreground">{context}</span> : null}
-        {thread.pinned ? <PinIcon className="size-3 shrink-0 text-sidebar-muted-foreground/80" aria-label={t("thread.pinned")} /> : null}
-        {thread.childCount > 0 && onToggleChildren ? (
+          {parentId ? <CornerDownRightIcon className="size-3 shrink-0 text-sidebar-muted-foreground/60" /> : null}
           <span
-            role="button"
-            tabIndex={0}
-            aria-expanded={!!childrenOpen}
-            aria-label={childrenOpen ? t("sidebar.hideChildren") : t("sidebar.showChildren")}
-            title={`${t("sidebar.children", { n: thread.childCount })} · ${childrenOpen ? t("sidebar.hideChildren") : t("sidebar.showChildren")}`}
-            onClick={toggle}
-            onKeyDown={(event) => (event.key === "Enter" || event.key === " ") && toggle(event)}
             className={cn(
-              "inline-flex h-5 shrink-0 items-center gap-0.5 rounded px-1 text-[11px] tabular-nums text-sidebar-muted-foreground/80 outline-none transition-opacity hover:bg-sidebar-row-active hover:text-sidebar-foreground focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-ring",
-              !childrenOpen && "hidden group-focus-within/sidebar-row:inline-flex group-hover/sidebar-row:inline-flex pointer-coarse:inline-flex",
+              "flex shrink-0 items-center transition-opacity",
+              !active && !busy && !unread && "opacity-60 group-focus-within/sidebar-row:opacity-100 group-hover/sidebar-row:opacity-100",
             )}
           >
-            <ChevronDownIcon className={cn("size-3 transition-transform", !childrenOpen && "-rotate-90")} />
-            {thread.childCount}
+            <AgentIcon agentId={thread.agentId} className="size-4" />
           </span>
-        ) : thread.childCount > 0 ? (
           <span
-            className="inline-flex shrink-0 items-center gap-0.5 text-[11px] tabular-nums text-sidebar-muted-foreground/80"
-            title={t("sidebar.children", { n: thread.childCount })}
+            ref={labelRef}
+            className={cn(
+              "min-w-0 flex-1 overflow-hidden whitespace-nowrap text-start text-sm",
+              truncated && "sidebar-label-fade",
+              active || busy || unread ? "font-medium text-sidebar-foreground" : "text-sidebar-foreground/80 group-hover/sidebar-row:text-sidebar-foreground",
+              thread.archived && "italic",
+            )}
           >
-            <CornerDownRightIcon className="size-3" />
-            {thread.childCount}
+            {thread.title}
           </span>
-        ) : null}
-        <span className="ml-auto flex h-6 shrink-0 items-center justify-end gap-1.5 tabular-nums text-secondary-label text-xs">
-          {busy ? (
-            <StatusLabel thread={thread} iconOnly={!!context} />
-          ) : (
-            <>
-              {!parentId ? (
-                <span
-                  role="button"
-                  tabIndex={0}
-                  aria-label={thread.archived ? t("thread.unarchive") : t("thread.archive")}
-                  title={thread.archived ? t("thread.unarchive") : t("thread.archive")}
-                  onClick={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    toggleThreadArchive(thread, t);
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" || event.key === " ") {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      toggleThreadArchive(thread, t);
-                    }
-                  }}
-                  className={cn(
-                    "hidden size-5 items-center justify-center rounded text-sidebar-muted-foreground outline-none hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-ring group-focus-within/sidebar-row:inline-flex group-hover/sidebar-row:inline-flex",
-                    active ? "hover:bg-sidebar-row-hover" : "hover:bg-sidebar-row-active",
-                  )}
-                >
-                  {thread.archived ? <ArchiveRestoreIcon className="size-3.5" /> : <ArchiveIcon className="size-3.5" />}
+          {context ? (
+            <span ref={contextRef} className="max-w-[35%] shrink truncate text-xs text-sidebar-muted-foreground">
+              {context}
+            </span>
+          ) : null}
+          {thread.pinned ? <PinIcon className="size-3 shrink-0 text-sidebar-muted-foreground/80" aria-label={t("thread.pinned")} /> : null}
+          {renderChildrenControl(false)}
+          <span className="ml-auto flex h-6 shrink-0 items-center justify-end gap-1.5 tabular-nums text-secondary-label text-xs">
+            {busy ? (
+              <StatusLabel thread={thread} iconOnly={!!context} />
+            ) : (
+              <>
+                {renderArchiveAction(false)}
+                {unread ? <span className="size-1.5 rounded-full bg-info" aria-label={t("sidebar.unread")} /> : null}
+                <span className={cn(!parentId && "group-focus-within/sidebar-row:hidden group-hover/sidebar-row:hidden")}>
+                  {relativeTime(thread.updatedAt, t, now)}
                 </span>
+              </>
+            )}
+          </span>
+        </button>
+      </ContextMenu>
+      <SidebarOverflowPortal rowKey={rowKey} measureKey={measureKey} activeHighlight={active} radiusClass="rounded-md">
+        {({ clipped, measuring, setPinned }) => {
+          const inner = (
+            <>
+              {parentId ? <CornerDownRightIcon className="size-3 shrink-0 text-sidebar-muted-foreground/60" /> : null}
+              <span className="flex shrink-0 items-center">
+                <AgentIcon agentId={thread.agentId} className="size-4" />
+              </span>
+              <span
+                className={cn(
+                  measuring ? "shrink-0 whitespace-nowrap" : "min-w-0 flex-1 overflow-hidden whitespace-nowrap",
+                  !measuring && clipped && "sidebar-label-fade",
+                  "text-start text-sm",
+                  active || busy || unread ? "font-medium text-sidebar-foreground" : "text-sidebar-foreground",
+                  thread.archived && "italic",
+                )}
+              >
+                {thread.title}
+              </span>
+              {context ? (
+                <span className="max-w-36 shrink-0 truncate text-xs text-sidebar-muted-foreground">{context}</span>
               ) : null}
-              {unread ? <span className="size-1.5 rounded-full bg-info" aria-label={t("sidebar.unread")} /> : null}
-              <span className={cn(!parentId && "group-focus-within/sidebar-row:hidden group-hover/sidebar-row:hidden")}>
-                {relativeTime(thread.updatedAt, t, now)}
+              {thread.pinned ? <PinIcon className="size-3 shrink-0 text-sidebar-muted-foreground/80" aria-label={t("thread.pinned")} /> : null}
+              {renderChildrenControl(true)}
+              <span className="ml-auto flex h-6 shrink-0 items-center justify-end gap-1.5 tabular-nums text-secondary-label text-xs">
+                {busy ? (
+                  <StatusLabel thread={thread} iconOnly />
+                ) : (
+                  <>
+                    {renderArchiveAction(true)}
+                    {unread ? <span className="size-1.5 rounded-full bg-info" aria-label={t("sidebar.unread")} /> : null}
+                    {parentId ? <span>{relativeTime(thread.updatedAt, t, now)}</span> : null}
+                  </>
+                )}
               </span>
             </>
-          )}
-        </span>
-      </button>
-    </ContextMenu>
+          );
+          if (measuring) {
+            return <div className={cn(rowBase, "w-max", paddingClass)}>{inner}</div>;
+          }
+          return (
+            <ContextMenu onOpenChange={setPinned} content={() => <ThreadMenuItems thread={thread} />}>
+              <button
+                type="button"
+                aria-current={active ? "page" : undefined}
+                onClick={openThread}
+                title={clipped || context ? hoverExpandedTooltip : undefined}
+                className={cn(rowBase, paddingClass, "text-sidebar-foreground")}
+              >
+                {inner}
+              </button>
+            </ContextMenu>
+          );
+        }}
+      </SidebarOverflowPortal>
+    </>
   );
 });
 
@@ -458,10 +560,14 @@ function ProjectMenuItems({ project, onArchive, onRemove }: { project: Pick<Proj
 
 const ProjectHeader = memo(function ProjectHeader({ row }: { row: Extract<SidebarRow, { kind: "project" }> }) {
   const t = useT();
+  const overflow = useSidebarOverflowActions();
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const labelRef = useRef<HTMLSpanElement>(null);
   const { project, collapsed, count, archivable, attention, suffix } = row;
   const [refusal, setRefusal] = useState<string | null>(null);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [archiving, setArchiving] = useState(false);
+  const truncated = useTruncatedLabel(labelRef, [project.name, suffix, project.pinned, attention, collapsed, count, project.exists]);
   const archive = async (threadIds?: string[]) => {
     if (archiving) return;
     setArchiving(true);
@@ -510,32 +616,57 @@ const ProjectHeader = memo(function ProjectHeader({ row }: { row: Extract<Sideba
         else if (error instanceof RpcFailure && /unknown rpc method/i.test(error.message)) setRefusal(t("sidebar.removeUnsupported"));
         else toast.error(errorMessage(error));
       });
+  const projectIcon =
+    project.exists && real ? (
+      <ProjectMonogram name={project.name} className={cn("size-4 shrink-0", project.hidden && "opacity-55")} />
+    ) : project.exists ? (
+      <FolderIcon className="size-4 shrink-0 text-sidebar-muted-foreground" />
+    ) : (
+      <FolderXIcon className="size-4 shrink-0 text-sidebar-muted-foreground/70" />
+    );
+  const measureKey = `${project.name}\0${suffix ?? ""}\0${project.exists ? 1 : 0}\0${real ? 1 : 0}\0${collapsed ? 1 : 0}`;
+  const tryActivateOverflow = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === "touch" || !buttonRef.current || overflow?.isActive(row.key)) return;
+    const label = labelRef.current;
+    const hoverActionsAllowance = real ? (project.exists ? 56 : 30) : 0;
+    if (
+      truncated ||
+      isElementTruncated(label) ||
+      (label !== null && label.scrollWidth + hoverActionsAllowance > label.clientWidth + 1)
+    ) {
+      overflow?.activate(row.key, buttonRef.current);
+    }
+  };
   return (
-    <div className="group/project-folder relative pt-2">
+    <div
+      className="group/project-folder relative pt-2"
+      onPointerEnter={tryActivateOverflow}
+      onPointerMove={tryActivateOverflow}
+      onPointerLeave={(event) => {
+        if (shouldCancelOnRowLeave(event.relatedTarget)) overflow?.cancel(row.key);
+      }}
+    >
       <ContextMenu disabled={!real} content={() => <ProjectMenuItems project={project} onArchive={() => setArchiveOpen(true)} onRemove={() => void remove()} />}>
         <button
+          ref={buttonRef}
           type="button"
           aria-expanded={!collapsed}
           onClick={() => actions.toggleProject(project.path, collapsed)}
           title={project.path || undefined}
           className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-sidebar-row-hover"
         >
-          {project.exists && real ? (
-            <ProjectMonogram name={project.name} className={cn("size-4 shrink-0", project.hidden && "opacity-55")} />
-          ) : project.exists ? (
-            <FolderIcon className="size-4 shrink-0 text-sidebar-muted-foreground" />
-          ) : (
-            <FolderXIcon className="size-4 shrink-0 text-sidebar-muted-foreground/70" />
-          )}
+          {projectIcon}
           <span
+            ref={labelRef}
             className={cn(
-              "min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground/90",
+              "min-w-0 flex-1 overflow-hidden whitespace-nowrap text-sm font-medium text-sidebar-foreground/90",
+              truncated && "sidebar-label-fade",
               (!project.exists || project.hidden) && "text-sidebar-muted-foreground",
               real &&
                 (project.exists
-                  ? "group-hover/project-folder:pe-13 group-focus-within/project-folder:pe-13 group-has-[[data-popup-open]]/project-folder:pe-13"
-                  : "group-hover/project-folder:pe-7 group-focus-within/project-folder:pe-7 group-has-[[data-popup-open]]/project-folder:pe-7"),
-              real && !attention && "pointer-coarse:pe-8",
+                  ? "group-hover/project-folder:me-13 group-focus-within/project-folder:me-13 group-has-[[data-popup-open]]/project-folder:me-13"
+                  : "group-hover/project-folder:me-7 group-focus-within/project-folder:me-7 group-has-[[data-popup-open]]/project-folder:me-7"),
+              real && !attention && "pointer-coarse:me-8",
             )}
           >
             {project.name}
@@ -605,6 +736,103 @@ const ProjectHeader = memo(function ProjectHeader({ row }: { row: Extract<Sideba
           ) : null}
         </span>
       ) : null}
+      <SidebarOverflowPortal rowKey={row.key} measureKey={measureKey} radiusClass="rounded-(--control-radius)">
+        {({ clipped, measuring, setPinned }) => {
+          const labelSpan = (
+            <span
+              className={cn(
+                measuring ? "shrink-0 whitespace-nowrap" : "min-w-0 flex-1 overflow-hidden whitespace-nowrap",
+                !measuring && clipped && "sidebar-label-fade",
+                "text-sm font-medium text-sidebar-foreground/90",
+                (!project.exists || project.hidden) && "text-sidebar-muted-foreground",
+              )}
+            >
+              {project.name}
+              {suffix ? <span className="ms-1.5 font-normal text-xs text-sidebar-muted-foreground">{suffix}</span> : null}
+            </span>
+          );
+          if (measuring) {
+            return (
+              <div className="inline-flex h-8 w-max items-center rounded-(--control-radius)">
+                <div className="inline-flex h-8 items-center gap-2.5 ps-(--sidebar-row-content-inset) pe-1.5">
+                  {projectIcon}
+                  {labelSpan}
+                </div>
+                {real ? (
+                  <span className="inline-flex shrink-0 items-center gap-0.5 pe-0.5">
+                    <span className="inline-flex size-6 items-center justify-center" />
+                    {project.exists ? <span className="inline-flex size-6 items-center justify-center" /> : null}
+                  </span>
+                ) : null}
+                <span className="inline-flex h-8 shrink-0 items-center ps-1 pe-(--sidebar-row-content-inset)">
+                  <ChevronDownIcon className="size-3 shrink-0" />
+                </span>
+              </div>
+            );
+          }
+          return (
+            <div className="flex h-8 w-full items-center rounded-(--control-radius)">
+              <ContextMenu
+                disabled={!real}
+                onOpenChange={setPinned}
+                content={() => <ProjectMenuItems project={project} onArchive={() => setArchiveOpen(true)} onRemove={() => void remove()} />}
+              >
+                <button
+                  type="button"
+                  aria-expanded={!collapsed}
+                  onClick={() => actions.toggleProject(project.path, collapsed)}
+                  title={project.path || undefined}
+                  className="flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2.5 ps-(--sidebar-row-content-inset) pe-1.5 text-left outline-none"
+                >
+                  {projectIcon}
+                  {labelSpan}
+                </button>
+              </ContextMenu>
+              {real ? (
+                <span className="flex shrink-0 items-center gap-0.5 pe-0.5">
+                  <Menu onOpenChange={setPinned}>
+                    <MenuTrigger
+                      render={
+                        <Button
+                          size="icon-xs"
+                          variant="ghost-muted"
+                          aria-label={t("thread.more")}
+                        />
+                      }
+                    >
+                      <MoreHorizontalIcon />
+                    </MenuTrigger>
+                    <MenuPopup align="end">
+                      <ProjectMenuItems project={project} onArchive={() => setArchiveOpen(true)} onRemove={() => void remove()} />
+                    </MenuPopup>
+                  </Menu>
+                  {project.exists ? (
+                    <Tip label={t("sidebar.newThreadIn", { name: project.name })}>
+                      <Button
+                        size="icon-xs"
+                        variant="ghost-muted"
+                        aria-label={t("sidebar.newThreadIn", { name: project.name })}
+                        onClick={() => actions.navigate({ view: "new", projectPath: project.path, agentId: null })}
+                      >
+                        <SquarePenIcon />
+                      </Button>
+                    </Tip>
+                  ) : null}
+                </span>
+              ) : null}
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-hidden
+                onClick={() => actions.toggleProject(project.path, collapsed)}
+                className="flex h-8 shrink-0 cursor-pointer items-center ps-1 pe-(--sidebar-row-content-inset) text-sidebar-muted-foreground outline-none"
+              >
+                <ChevronDownIcon className={cn("size-3 shrink-0 transition-transform", collapsed && "-rotate-90")} />
+              </button>
+            </div>
+          );
+        }}
+      </SidebarOverflowPortal>
       <Dialog open={archiveOpen} onOpenChange={(open) => !archiving && setArchiveOpen(open)}>
         <DialogPopup className="max-w-md">
           <div className="flex flex-col gap-4 p-5">
@@ -760,7 +988,7 @@ function VirtualRows({
   onToggleChildren: (threadId: string) => void;
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
-  const [view, setView] = useState({ top: 0, height: 800 });
+  const [view, setView] = useState({ top: 0, height: 800, width: 0 });
   const offsets = useMemo(() => {
     const list = [0];
     for (const row of rows) list.push(list.at(-1)! + rowHeight(row));
@@ -770,7 +998,7 @@ function VirtualRows({
   useEffect(() => {
     const scroller = scrollerRef.current;
     if (!scroller) return;
-    const update = () => setView({ top: scroller.scrollTop, height: scroller.clientHeight });
+    const update = () => setView({ top: scroller.scrollTop, height: scroller.clientHeight, width: scroller.clientWidth });
     const observer = new ResizeObserver(update);
     observer.observe(scroller);
     update();
@@ -781,50 +1009,59 @@ function VirtualRows({
   const start = Math.max(0, upperBound(offsets, view.top - overscan) - 1);
   const end = Math.min(rows.length, upperBound(offsets, view.top + view.height + overscan));
   return (
-    <div
-      ref={scrollerRef}
-      onScroll={(event) => setView({ top: event.currentTarget.scrollTop, height: event.currentTarget.clientHeight })}
-      className="min-h-0 flex-1 overflow-y-auto px-2 pb-2 [scrollbar-gutter:stable]"
-    >
-      <div style={{ height: offsets.at(-1), position: "relative" }}>
-        <div style={{ transform: `translateY(${offsets[start]}px)` }}>
-          {rows.slice(start, end).map((row) => (
-            <div key={row.key} style={{ height: rowHeight(row) }} className={row.kind === "thread" ? "pb-px" : undefined}>
-              {row.kind === "project" ? (
-                <ProjectHeader row={row} />
-              ) : row.kind === "thread" ? (
-                <ThreadRow
-                  thread={row.thread}
-                  active={row.thread.id === activeId}
-                  now={now}
-                  inProject={row.inProject}
-                  context={row.context}
-                  childrenOpen={row.childrenOpen}
-                  onToggleChildren={row.parentId ? undefined : onToggleChildren}
-                  parentId={row.parentId}
-                />
-              ) : row.kind === "more" ? (
-                <MoreRow row={row} onToggle={onToggleMore} />
-              ) : row.kind === "section" ? (
-                <SectionRow row={row} onToggle={onToggleSection} />
-              ) : row.kind === "subgroup" ? (
-                <SubgroupRow row={row} onToggle={onToggleGroup} />
-              ) : row.kind === "heading" ? (
-                <HeadingRow row={row} />
-              ) : row.kind === "loadall" ? (
-                <LoadAllRow />
-              ) : (
-                <div className={cn(
-                  "flex h-full items-center text-xs text-sidebar-muted-foreground",
-                  row.nested ? "ps-10" : "ps-9",
-                  row.inProject && (row.nested ? "ps-12" : "ps-11"),
-                )}>{row.text}</div>
-              )}
-            </div>
-          ))}
+    <SidebarOverflowProvider scrollerRef={scrollerRef} listWidth={view.width}>
+      <div
+        ref={scrollerRef}
+        onScroll={(event) =>
+          setView((prev) => ({
+            top: event.currentTarget.scrollTop,
+            height: event.currentTarget.clientHeight,
+            width: prev.width || event.currentTarget.clientWidth,
+          }))
+        }
+        className="min-h-0 flex-1 overflow-y-auto px-2 pb-2 [scrollbar-gutter:stable]"
+      >
+        <div style={{ height: offsets.at(-1), position: "relative" }}>
+          <div style={{ transform: `translateY(${offsets[start]}px)` }}>
+            {rows.slice(start, end).map((row) => (
+              <div key={row.key} style={{ height: rowHeight(row) }} className={row.kind === "thread" ? "pb-px" : undefined}>
+                {row.kind === "project" ? (
+                  <ProjectHeader row={row} />
+                ) : row.kind === "thread" ? (
+                  <ThreadRow
+                    rowKey={row.key}
+                    thread={row.thread}
+                    active={row.thread.id === activeId}
+                    now={now}
+                    inProject={row.inProject}
+                    context={row.context}
+                    childrenOpen={row.childrenOpen}
+                    onToggleChildren={row.parentId ? undefined : onToggleChildren}
+                    parentId={row.parentId}
+                  />
+                ) : row.kind === "more" ? (
+                  <MoreRow row={row} onToggle={onToggleMore} />
+                ) : row.kind === "section" ? (
+                  <SectionRow row={row} onToggle={onToggleSection} />
+                ) : row.kind === "subgroup" ? (
+                  <SubgroupRow row={row} onToggle={onToggleGroup} />
+                ) : row.kind === "heading" ? (
+                  <HeadingRow row={row} />
+                ) : row.kind === "loadall" ? (
+                  <LoadAllRow />
+                ) : (
+                  <div className={cn(
+                    "flex h-full items-center text-xs text-sidebar-muted-foreground",
+                    row.nested ? "ps-10" : "ps-9",
+                    row.inProject && (row.nested ? "ps-12" : "ps-11"),
+                  )}>{row.text}</div>
+                )}
+              </div>
+            ))}
+          </div>
         </div>
       </div>
-    </div>
+    </SidebarOverflowProvider>
   );
 }
 

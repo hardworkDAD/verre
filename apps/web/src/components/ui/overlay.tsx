@@ -131,19 +131,25 @@ export function ContextMenu({
   content,
   className,
   disabled,
+  onOpenChange,
 }: {
   children: React.ReactElement;
   content: () => React.ReactNode;
   className?: string;
   disabled?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
   const popupRef = useRef<HTMLDivElement>(null);
+  const setMenuOpen = (next: boolean) => {
+    setOpen(next);
+    onOpenChange?.(next);
+  };
   useEffect(() => {
     if (!open) return;
     const close = (event: Event) => {
       if (event.target instanceof Node && popupRef.current?.contains(event.target)) return;
-      setOpen(false);
+      setMenuOpen(false);
     };
     window.addEventListener("scroll", close, true);
     window.addEventListener("resize", close);
@@ -155,7 +161,7 @@ export function ContextMenu({
     };
   }, [open]);
   return (
-    <ContextMenuPrimitive.Root open={open} onOpenChange={setOpen} disabled={disabled}>
+    <ContextMenuPrimitive.Root open={open} onOpenChange={setMenuOpen} disabled={disabled}>
       <ContextMenuPrimitive.Trigger render={children} />
       <ContextMenuPrimitive.Portal>
         <ContextMenuPrimitive.Positioner collisionPadding={8} className="z-[130]">
