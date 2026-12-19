@@ -1012,13 +1012,14 @@ function VirtualRows({
     <SidebarOverflowProvider scrollerRef={scrollerRef} listWidth={view.width}>
       <div
         ref={scrollerRef}
-        onScroll={(event) =>
+        onScroll={(event) => {
+          const { scrollTop, clientHeight, clientWidth } = event.currentTarget;
           setView((prev) => ({
-            top: event.currentTarget.scrollTop,
-            height: event.currentTarget.clientHeight,
-            width: prev.width || event.currentTarget.clientWidth,
-          }))
-        }
+            top: scrollTop,
+            height: clientHeight,
+            width: prev.width || clientWidth,
+          }));
+        }}
         className="min-h-0 flex-1 overflow-y-auto px-2 pb-2 [scrollbar-gutter:stable]"
       >
         <div style={{ height: offsets.at(-1), position: "relative" }}>
