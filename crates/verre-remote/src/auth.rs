@@ -27,6 +27,19 @@ pub fn valid_ssh_ticket(ticket: &str) -> bool {
 pub async fn sign_in<F, Fut>(
     address: SocketAddrV4,
     manual: Option<&str>,
+    fresh_ticket: F,
+) -> Result<String, RemoteError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<String, RemoteError>>,
+{
+    sign_in_with_prefetched(address, manual, None, fresh_ticket).await
+}
+
+pub async fn sign_in_with_prefetched<F, Fut>(
+    address: SocketAddrV4,
+    manual: Option<&str>,
+    prefetched_ticket: Option<String>,
     mut fresh_ticket: F,
 ) -> Result<String, RemoteError>
 where
@@ -57,7 +70,10 @@ where
         });
     }
 
-    let ticket = fresh_ticket().await?;
+    let ticket = match prefetched_ticket {
+        Some(ticket) => ticket,
+        None => fresh_ticket().await?,
+    };
     match exchange(&client, &endpoint, &ticket).await {
         Ok(session) => Ok(session),
         // A response can be lost after the server has consumed the first ticket.
@@ -220,6 +236,35 @@ mod tests {
         assert_eq!(error, RemoteError::AutoLoginUnavailable);
         assert_eq!(count, 2);
         assert_eq!(server.await.unwrap(), ["test-ticket-1", "test-ticket-2"]);
+    }
+
+    #[tokio::test]
+    async fn prefetched_ticket_skips_extra_ssh_roundtrip_and_falls_back_on_rejection() {
+        let (addr, server) = fixture(&[OK]).await;
+        let session = sign_in_with_prefetched(
+            addr,
+            None,
+            Some("prefetched-ticket".into()),
+            || -> future::Ready<Result<String, RemoteError>> {
+                panic!("fresh_ticket must not be called when prefetched ticket succeeds")
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(session, "a".repeat(64));
+        assert_eq!(server.await.unwrap(), ["prefetched-ticket"]);
+
+        let (addr2, server2) = fixture(&[UNAUTHORIZED, OK]).await;
+        let mut fallback_calls = 0;
+        let session2 = sign_in_with_prefetched(addr2, None, Some("stale-ticket".into()), || {
+            fallback_calls += 1;
+            future::ready(Ok(format!("fresh-ticket-{fallback_calls}")))
+        })
+        .await
+        .unwrap();
+        assert_eq!(session2, "a".repeat(64));
+        assert_eq!(fallback_calls, 1);
+        assert_eq!(server2.await.unwrap(), ["stale-ticket", "fresh-ticket-1"]);
     }
 
     #[tokio::test]

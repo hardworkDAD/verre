@@ -367,6 +367,29 @@ impl Target {
         Err(classify_ssh_stderr(&diagnostics))
     }
 
+    /// Starts the SSH tunnel and authenticates in parallel when using automatic SSH ticket login,
+    /// avoiding a second sequential SSH handshake before the remote window can open.
+    pub async fn connect_and_sign_in(
+        &self,
+        manual: Option<&str>,
+    ) -> Result<(TunnelHandle, String), RemoteError> {
+        if let Some(token) = manual {
+            let tunnel = self.start_tunnel().await?;
+            let session =
+                crate::auth::sign_in(tunnel.address(), Some(token), || self.ticket()).await?;
+            return Ok((tunnel, session));
+        }
+        let (tunnel_res, ticket_res) = tokio::join!(self.start_tunnel(), self.ticket());
+        let tunnel = tunnel_res?;
+        let prefetched = ticket_res.ok();
+        let session =
+            crate::auth::sign_in_with_prefetched(tunnel.address(), None, prefetched, || {
+                self.ticket()
+            })
+            .await?;
+        Ok((tunnel, session))
+    }
+
     /// Starts a single supervised `ssh -N -L` tunnel on a host-scoped preferred local port,
     /// verifies `/api/health` through that tunnel, and keeps it alive across network drops.
     pub async fn start_tunnel(&self) -> Result<TunnelHandle, RemoteError> {
@@ -374,7 +397,9 @@ impl Target {
             .no_proxy()
             .redirect(Policy::none())
             .retry(reqwest::retry::never())
-            .connect_timeout(Duration::from_millis(500))
+            // Keep loopback connect timeout tight: on Windows, Winsock retries SYN on an
+            // unbound 127.0.0.1 port for ~2s, while an active ssh -L listener accepts in <1ms.
+            .connect_timeout(Duration::from_millis(75))
             .timeout(Duration::from_secs(3))
             .build()
             .map_err(|error| RemoteError::SshFailed(error.to_string()))?;
@@ -570,7 +595,7 @@ async fn poll_tunnel_health(
             }
             Err(_) => {
                 // Give stderr a brief moment to record `open failed: connect failed` if remote refused.
-                tokio::time::sleep(Duration::from_millis(50)).await;
+                tokio::time::sleep(Duration::from_millis(20)).await;
                 if is_port_closed_stderr(&stderr_buf.lock().unwrap()) {
                     return Err(RemoteError::PortClosed);
                 }
@@ -877,5 +902,31 @@ mod tests {
         assert!(is_local_bind_failure(
             b"bind [127.0.0.1]:51234: Address already in use\nchannel_setup_fwd_listener_tcpip: cannot listen to port: 51234\n"
         ));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires live SSH host in VERRE_TEST_SSH_HOST"]
+    async fn live_connect_and_sign_in_timing() {
+        let Ok(host) = std::env::var("VERRE_TEST_SSH_HOST") else {
+            return;
+        };
+        let port: u16 = std::env::var("VERRE_TEST_SSH_PORT")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(47600);
+        let target = Target::new(host, port).expect("target");
+        let start = std::time::Instant::now();
+        let (tunnel, session) = target
+            .connect_and_sign_in(None)
+            .await
+            .expect("connect_and_sign_in");
+        let elapsed = start.elapsed();
+        assert_eq!(session.len(), 64);
+        eprintln!(
+            "live connect_and_sign_in: {}ms (addr={})",
+            elapsed.as_millis(),
+            tunnel.address()
+        );
+        tunnel.stop();
     }
 }

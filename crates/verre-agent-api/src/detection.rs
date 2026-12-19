@@ -71,7 +71,29 @@ pub fn search_directories() -> Vec<PathBuf> {
         }
         dirs.extend(windows_registry_path_dirs());
     }
-    dirs.into_iter().filter(|path| path.is_absolute()).collect()
+    let mut seen = std::collections::HashSet::new();
+    let mut unique = Vec::with_capacity(dirs.len());
+    for path in dirs {
+        if !path.is_absolute() {
+            continue;
+        }
+        let key = {
+            let raw = path.to_string_lossy();
+            let trimmed = raw.trim_end_matches(['\\', '/']);
+            #[cfg(windows)]
+            {
+                trimmed.to_ascii_lowercase()
+            }
+            #[cfg(not(windows))]
+            {
+                trimmed.to_owned()
+            }
+        };
+        if seen.insert(key) {
+            unique.push(path);
+        }
+    }
+    unique
 }
 
 #[cfg(windows)]

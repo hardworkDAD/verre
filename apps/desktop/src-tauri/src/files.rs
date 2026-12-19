@@ -192,21 +192,15 @@ pub async fn open_ssh_host(
     {
         return Err("Paste the local token from the remote Verre server's startup link".into());
     }
-    let tunnel = target
-        .start_tunnel()
+    let manual = (!token.is_empty()).then_some(token);
+    let (tunnel, session) = target
+        .connect_and_sign_in(manual)
         .await
         .map_err(verre_remote::RemoteError::into_ui_message)?;
     if let Some(existing) = app.get_webview_window(&label) {
         return focus_host(&existing);
     }
     let address = tunnel.address();
-    let manual = (!token.is_empty()).then_some(token);
-    let session = verre_remote::sign_in(address, manual, || target.ticket())
-        .await
-        .map_err(verre_remote::RemoteError::into_ui_message)?;
-    if let Some(existing) = app.get_webview_window(&label) {
-        return focus_host(&existing);
-    }
     let url = Url::parse(&format!("http://{address}/"))
         .map_err(|_| "Could not open the SSH host window".to_owned())?;
     let remote = open_host_window(app, &label, &format!("SSH · {host}"), url, Some(&session))?;
