@@ -47,14 +47,17 @@ import {
 import { connectPrefs, type Filters, flushPrefs, getPrefs, getStoredUnreadCompleted, type PrefsData, resolvedLanguage, sanitizeFilters, savePrefs, saveUnreadCompleted, setSidebarCollapsed, usePrefs } from "./prefs";
 import { keepRecentDrafts, MAX_LOCAL_DRAFT_BYTES, MAX_LOCAL_DRAFTS, MAX_LOCAL_DRAFTS_TOTAL_BYTES, storedEntryBytes } from "./draftStorage";
 import { hasUnseenFailure, isBusy, needsThreadAttention } from "./threadState";
+import {
+  type HistoryPage,
+  type MergeNewerOptions,
+  type MergeOlderOptions,
+  mergeNewerPage,
+  mergeOlderPage,
+  olderLoadWouldCap,
+} from "./timelineWindow";
 import { errorMessage, toast } from "./toast";
 
 export { hasUnseenFailure, needsThreadAttention };
-
-interface HistoryPage {
-  items: Item[];
-  hasMore: boolean;
-}
 
 export interface OpenThread {
   history?: HistoryPage;
@@ -1681,9 +1684,13 @@ export const actions = {
   },
 
   /** Fetches the previous page of items. A page that answers a thread reopened since is dropped. */
-  async loadOlder(threadId: string): Promise<"loaded" | "failed" | "skipped"> {
+  async loadOlder(
+    threadId: string,
+    options?: MergeOlderOptions,
+  ): Promise<"loaded" | "failed" | "skipped" | "capped"> {
     const thread = timelineThread(get().open[threadId]);
     if (!thread || thread.loadingNewer || !thread.hasMore || thread.loadingOlder) return "skipped";
+    if (olderLoadWouldCap(thread.items, options)) return "capped";
     const before = thread.items[0]?.ordinal ?? Number.MAX_SAFE_INTEGER;
     const generation = generations.get(threadId);
     patchOpen(threadId, () => ({ loadingOlder: true }));
@@ -1693,27 +1700,31 @@ export const actions = {
         patchOpen(threadId, () => ({ loadingOlder: false }));
         return "skipped";
       }
+      let outcome: "loaded" | "skipped" | "capped" = "loaded";
       patchOpen(threadId, (current) => {
-        if (current.history !== thread.history) return { loadingOlder: false };
+        if (current.history !== thread.history) {
+          outcome = "skipped";
+          return { loadingOlder: false };
+        }
         const base = thread.history?.items ?? current.items;
-        if (base[0]?.ordinal !== before) return { loadingOlder: false };
-        const known = new Set(base.map((item) => item.id));
-        const items = [...result.items.filter((item) => !known.has(item.id)), ...base];
-        if (thread.history || items.length > 1400) {
-          const older = items.slice(0, 1200);
-          const lastOlder = older.at(-1);
-          if (!lastOlder) return { loadingOlder: false };
-          const tail = thread.history ? current.items : current.items.filter((item) => item.ordinal > lastOlder.ordinal);
-          return { items: tail, hasMore: true, history: { items: older, hasMore: result.hasMore }, loadingOlder: false };
+        if (base[0]?.ordinal !== before) {
+          outcome = "skipped";
+          return { loadingOlder: false };
+        }
+        const update = mergeOlderPage(current.items, current.history, result.items, result.hasMore, options);
+        if (update.kind === "capped") {
+          outcome = "capped";
+          return { loadingOlder: false };
         }
         return {
-          items,
-          hasMore: result.hasMore,
+          ...(update.items ? { items: update.items } : {}),
+          ...(update.hasMore !== undefined ? { hasMore: update.hasMore } : {}),
+          ...(update.replaceHistory ? { history: update.history } : {}),
           loadingOlder: false,
         };
       });
-      syncMissingChildren(threadId, result.items);
-      return "loaded";
+      if (outcome === "loaded") syncMissingChildren(threadId, result.items);
+      return outcome;
     } catch (error) {
       patchOpen(threadId, () => ({ loadingOlder: false }));
       toast.error(errorMessage(error));
@@ -1725,7 +1736,11 @@ export const actions = {
     if (get().open[threadId]?.history) patchOpen(threadId, () => ({ history: undefined, loadingNewer: false }));
   },
 
-  async loadNewer(threadId: string, beforeCommit?: () => void): Promise<"loaded" | "failed" | "skipped"> {
+  async loadNewer(
+    threadId: string,
+    beforeCommit?: () => void,
+    options?: MergeNewerOptions,
+  ): Promise<"loaded" | "failed" | "skipped" | "capped"> {
     const thread = get().open[threadId];
     const history = thread?.history;
     if (!thread || !history || thread.loadingOlder || thread.loadingNewer) return "skipped";
@@ -1741,27 +1756,36 @@ export const actions = {
     patchOpen(threadId, () => ({ loadingNewer: true }));
     try {
       const page = await client().request("threads.items", { threadId, before, after, limit: 200 });
-      if (generations.get(threadId) !== generation) return "skipped";
+      if (generations.get(threadId) !== generation) {
+        patchOpen(threadId, () => ({ loadingNewer: false }));
+        return "skipped";
+      }
       const latest = get().open[threadId];
-      if (!latest || latest.history !== history || latest.items[0]?.ordinal !== before) return "skipped";
+      if (!latest || latest.history !== history || latest.items[0]?.ordinal !== before) {
+        patchOpen(threadId, () => ({ loadingNewer: false }));
+        return "skipped";
+      }
+      const update = mergeNewerPage(latest.items, history, page.items, page.hasMore, options);
+      if (update.kind === "capped") {
+        patchOpen(threadId, () => ({ loadingNewer: false }));
+        return "capped";
+      }
       beforeCommit?.();
-      const knownHistory = new Set(history.items.map((item) => item.id));
-      const appended = page.items.filter((item) => !knownHistory.has(item.id));
-      const combined = [...history.items, ...appended];
+      let outcome: "loaded" | "skipped" = "loaded";
       patchOpen(threadId, (current) => {
-        if (current.history !== history || current.items[0]?.ordinal !== before) return { loadingNewer: false };
-        if (!page.hasMore) {
-          const knownTail = new Set(current.items.map((item) => item.id));
-          const items = [...combined.filter((item) => !knownTail.has(item.id)), ...current.items];
-          return { history: undefined, items, hasMore: history.hasMore, loadingNewer: false };
+        if (current.history !== history || current.items[0]?.ordinal !== before) {
+          outcome = "skipped";
+          return { loadingNewer: false };
         }
         return {
-          history: { items: combined.slice(-1200), hasMore: history.hasMore || combined.length > 1200 },
+          ...(update.items ? { items: update.items } : {}),
+          ...(update.hasMore !== undefined ? { hasMore: update.hasMore } : {}),
+          ...(update.replaceHistory ? { history: update.history } : {}),
           loadingNewer: false,
         };
       });
-      syncMissingChildren(threadId, appended);
-      return "loaded";
+      if (outcome === "loaded") syncMissingChildren(threadId, page.items);
+      return outcome;
     } catch (error) {
       patchOpen(threadId, () => ({ loadingNewer: false }));
       toast.error(errorMessage(error));

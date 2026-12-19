@@ -510,16 +510,36 @@ impl Timeline {
             self.task_notification(row, parent, events);
             return;
         }
+        let is_hook = matches!(subtype, "hook_started" | "hook_progress" | "hook_response");
+        let outcome = string(row, "outcome");
+        let exit_code = row["exit_code"].as_i64();
+        let hook_failed = is_hook
+            && (matches!(
+                string(row, "level").or(outcome),
+                Some("error" | "warning" | "cancelled")
+            ) || outcome.is_some_and(|value| value != "success")
+                || exit_code.is_some_and(|code| code != 0));
         let (text, detail) = match subtype {
-            "hook_started" | "hook_progress" | "hook_response" => {
-                let name = string(row, "hook_name").unwrap_or("Hook");
+            "hook_started" => return,
+            "hook_progress" | "hook_response" => {
                 let output = ["output", "stdout", "stderr"]
                     .into_iter()
                     .filter_map(|key| string(row, key))
                     .find(|text| !text.trim().is_empty());
+                if output.is_none() && (subtype == "hook_progress" || !hook_failed) {
+                    return;
+                }
+                let name = string(row, "hook_name").unwrap_or("Hook");
                 let text = match output {
                     Some(output) => format!("{name}: {}", output.trim_end()),
-                    None => format!("{name} ({})", subtype.trim_start_matches("hook_")),
+                    None => match (outcome, exit_code) {
+                        (Some(outcome), Some(code)) if code != 0 => {
+                            format!("{name} ({outcome}, exit code {code})")
+                        }
+                        (Some(outcome), _) => format!("{name} ({outcome})"),
+                        (None, Some(code)) if code != 0 => format!("{name} (exit code {code})"),
+                        _ => format!("{name} ({})", subtype.trim_start_matches("hook_")),
+                    },
                 };
                 (
                     text,
@@ -545,14 +565,25 @@ impl Timeline {
             }
             _ => return,
         };
-        let level = match string(row, "level").or_else(|| string(row, "outcome")) {
+        let mut level = match string(row, "level").or(outcome) {
             Some("error") => NoticeLevel::Error,
             Some("warning" | "cancelled") => NoticeLevel::Warning,
             _ => NoticeLevel::Info,
         };
+        if hook_failed && level == NoticeLevel::Info {
+            level = NoticeLevel::Warning;
+        }
+        let id = if is_hook {
+            string(row, "hook_id")
+                .filter(|hook| !hook.is_empty())
+                .map(|hook| format!("hook:{hook}"))
+                .unwrap_or_else(|| id.into())
+        } else {
+            id.into()
+        };
         self.emit(
             self.draft(
-                id.into(),
+                id,
                 timestamp(row),
                 ItemKind::Notice {
                     level,
@@ -984,4 +1015,146 @@ pub(crate) fn iso_millis(text: &str) -> Option<i64> {
         0
     };
     Some((((days * 24 + hour) * 60 + minute) * 60 + second) * 1000 + millis)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn silent_passing_hooks_are_omitted_while_output_and_failures_remain_visible() {
+        let mut timeline = Timeline::default();
+        let mut events = Vec::new();
+        // Silent hook_started / hook_progress / passing hook_response stay out of the timeline.
+        for row in [
+            json!({
+                "type": "system",
+                "subtype": "hook_started",
+                "hook_id": "silent-1",
+                "hook_name": "PreToolUse:Bash",
+                "hook_event": "PreToolUse",
+                "uuid": "uuid-start",
+            }),
+            json!({
+                "type": "system",
+                "subtype": "hook_progress",
+                "hook_id": "silent-1",
+                "hook_name": "PreToolUse:Bash",
+                "hook_event": "PreToolUse",
+                "output": "   ",
+                "uuid": "uuid-progress-empty",
+            }),
+            json!({
+                "type": "system",
+                "subtype": "hook_response",
+                "hook_id": "silent-1",
+                "hook_name": "PreToolUse:Bash",
+                "hook_event": "PreToolUse",
+                "output": "",
+                "stdout": "",
+                "stderr": "",
+                "outcome": "success",
+                "exit_code": 0,
+                "uuid": "uuid-end",
+            }),
+        ] {
+            timeline.notice(&row, None, &mut events);
+        }
+        assert!(events.is_empty());
+
+        // Progress + response with output coalesce under the shared hook_id.
+        timeline.notice(
+            &json!({
+                "type": "system",
+                "subtype": "hook_progress",
+                "hook_id": "session-1",
+                "hook_name": "SessionStart",
+                "hook_event": "SessionStart",
+                "stdout": "loading ai-memory",
+                "uuid": "uuid-prog",
+            }),
+            None,
+            &mut events,
+        );
+        timeline.notice(
+            &json!({
+                "type": "system",
+                "subtype": "hook_response",
+                "hook_id": "session-1",
+                "hook_name": "SessionStart",
+                "hook_event": "SessionStart",
+                "stdout": "ai-memory loaded",
+                "outcome": "success",
+                "exit_code": 0,
+                "uuid": "uuid-resp",
+            }),
+            None,
+            &mut events,
+        );
+        // Failed hook without output still surfaces as a warning/error.
+        timeline.notice(
+            &json!({
+                "type": "system",
+                "subtype": "hook_response",
+                "hook_id": "failed-1",
+                "hook_name": "PreToolUse:Bash",
+                "hook_event": "PreToolUse",
+                "outcome": "error",
+                "exit_code": 2,
+                "uuid": "uuid-fail",
+            }),
+            None,
+            &mut events,
+        );
+        // Non-zero exit code without explicit error outcome upgrades to warning.
+        timeline.notice(
+            &json!({
+                "type": "system",
+                "subtype": "hook_response",
+                "hook_name": "LegacyHook",
+                "exit_code": 1,
+                "uuid": "uuid-legacy",
+            }),
+            None,
+            &mut events,
+        );
+
+        let notices: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                SessionEvent::Item(item) => match &item.kind {
+                    ItemKind::Notice { level, text, .. } => {
+                        Some((item.id.as_str(), *level, text.as_str()))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            notices,
+            [
+                (
+                    "hook:session-1",
+                    NoticeLevel::Info,
+                    "SessionStart: loading ai-memory"
+                ),
+                (
+                    "hook:session-1",
+                    NoticeLevel::Info,
+                    "SessionStart: ai-memory loaded"
+                ),
+                (
+                    "hook:failed-1",
+                    NoticeLevel::Error,
+                    "PreToolUse:Bash (error, exit code 2)"
+                ),
+                (
+                    "uuid-legacy",
+                    NoticeLevel::Warning,
+                    "LegacyHook (exit code 1)"
+                ),
+            ]
+        );
+    }
 }
