@@ -232,9 +232,13 @@ async fn call(
             }
             output(core.agent_mentions(params).await?)
         }
-        "projects.list" => output(ProjectsResult {
-            projects: core.projects()?,
-        }),
+        "projects.list" => {
+            let core = Arc::clone(core);
+            let projects = tokio::task::spawn_blocking(move || core.projects())
+                .await
+                .map_err(internal)??;
+            output(ProjectsResult { projects })
+        }
         "projects.add" => {
             if !client.manages_host(&core.home) {
                 client.desktop()?;

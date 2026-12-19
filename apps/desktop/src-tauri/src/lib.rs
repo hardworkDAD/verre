@@ -574,12 +574,14 @@ fn window_builder<'app>(
     }
 }
 
-/// wry's defaults plus a bounded HTTP cache: the page itself comes from the core, so the cache
-/// would otherwise grow with nothing to gain. Every window sharing a profile needs the same
-/// arguments.
+/// wry's defaults plus a bounded HTTP cache and `--disable-direct-composition`:
+/// the page itself comes from the core so the HTTP cache would otherwise grow with nothing to gain,
+/// and disabling DirectComposition avoids Chromium/WebView2's out-of-process child-HWND swap-chain
+/// white-flash reset on Windows mixed-DPI multi-monitor transitions while keeping GPU rendering
+/// active. Every window sharing a profile needs the same arguments.
 #[cfg(target_os = "windows")]
 pub(crate) const BROWSER_ARGS: &str =
-    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disk-cache-size=16777216";
+    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-direct-composition --disk-cache-size=16777216";
 
 /// Removes the window profiles of side-by-side builds and `--new-instance` windows that nobody
 /// opened for two weeks. A profile still in use keeps its lock file and is left alone.

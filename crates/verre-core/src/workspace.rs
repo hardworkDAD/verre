@@ -34,9 +34,40 @@ pub(crate) struct Repository {
     config: Vec<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GitProbe {
+    Missing,
+    NotRepo,
+    WorkTree,
+    Bare,
+}
+
+fn probe_git_markers(cwd: &Path, check_bare: bool) -> GitProbe {
+    if !cwd.is_dir() {
+        return GitProbe::Missing;
+    }
+    for dir in cwd.ancestors() {
+        if dir.join(".git").exists() {
+            return GitProbe::WorkTree;
+        }
+        if check_bare
+            && dir.join("HEAD").is_file()
+            && dir.join("objects").is_dir()
+            && dir.join("refs").is_dir()
+        {
+            return GitProbe::Bare;
+        }
+    }
+    GitProbe::NotRepo
+}
+
 impl Repository {
     pub(crate) async fn discover(cwd: &Path) -> Result<Option<Self>> {
-        if !cwd.is_dir() {
+        let probe_path = cwd.to_path_buf();
+        let probe = tokio::task::spawn_blocking(move || probe_git_markers(&probe_path, false))
+            .await
+            .map_err(internal)?;
+        if probe != GitProbe::WorkTree {
             return Ok(None);
         }
         let repo = Self {
@@ -60,9 +91,18 @@ impl Repository {
     }
 
     pub(crate) async fn discover_worktrees(cwd: &Path) -> Result<Option<Self>> {
-        let repo = Self::discover(cwd).await?;
-        if repo.is_some() || !cwd.is_dir() {
-            return Ok(repo);
+        let probe_path = cwd.to_path_buf();
+        let probe = tokio::task::spawn_blocking(move || probe_git_markers(&probe_path, true))
+            .await
+            .map_err(internal)?;
+        match probe {
+            GitProbe::Missing | GitProbe::NotRepo => return Ok(None),
+            GitProbe::WorkTree => {
+                if let Some(repo) = Self::discover(cwd).await? {
+                    return Ok(Some(repo));
+                }
+            }
+            GitProbe::Bare => {}
         }
         let mut bare = Self {
             root: cwd.to_owned(),
@@ -1254,6 +1294,36 @@ mod tests {
             "{args:?}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
+    }
+
+    #[test]
+    fn probe_git_markers_avoids_spawning_git_for_non_repos_and_detects_all_repo_kinds() {
+        let temp = tempfile::tempdir().unwrap();
+        let plain = temp.path().join("plain");
+        fs::create_dir_all(&plain).unwrap();
+        assert_eq!(probe_git_markers(&plain, true), GitProbe::NotRepo);
+        assert_eq!(
+            probe_git_markers(&temp.path().join("missing"), true),
+            GitProbe::Missing
+        );
+
+        let repo = temp.path().join("repo");
+        let nested = repo.join("a").join("b");
+        fs::create_dir_all(repo.join(".git")).unwrap();
+        fs::create_dir_all(&nested).unwrap();
+        assert_eq!(probe_git_markers(&nested, false), GitProbe::WorkTree);
+
+        let worktree = temp.path().join("wt");
+        fs::create_dir_all(&worktree).unwrap();
+        fs::write(worktree.join(".git"), "gitdir: ../repo/.git/worktrees/wt\n").unwrap();
+        assert_eq!(probe_git_markers(&worktree, true), GitProbe::WorkTree);
+
+        let bare = temp.path().join("bare.git");
+        fs::create_dir_all(bare.join("objects")).unwrap();
+        fs::create_dir_all(bare.join("refs")).unwrap();
+        fs::write(bare.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        assert_eq!(probe_git_markers(&bare, false), GitProbe::NotRepo);
+        assert_eq!(probe_git_markers(&bare, true), GitProbe::Bare);
     }
 
     #[test]

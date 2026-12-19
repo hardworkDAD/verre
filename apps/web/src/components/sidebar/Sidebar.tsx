@@ -1040,6 +1040,7 @@ export function SidebarContent() {
   const { hostTitle } = useDesktopChrome();
   const projects = useStore((s) => s.projects);
   const threads = useStore((s) => s.threads);
+  const threadsLoaded = useStore((s) => s.threadsLoaded);
   const unreadCompleted = useStore((s) => s.unreadCompleted);
   const worktrees = useStore((s) => s.worktrees);
   const filters = useStore((s) => s.filters);
@@ -1064,15 +1065,33 @@ export function SidebarContent() {
   const sidebarOrder = usePrefs((s) => s.sidebarOrder);
 
   useEffect(() => {
+    if (!threadsLoaded) return;
     const candidates = projects
       .filter((project) => project.exists && !project.hidden && !isQuickChatFolder(project.path, projects, app))
-      .slice(0, 24);
-    for (const project of candidates) {
-      if (!useStore.getState().worktrees[project.path]) {
-        void actions.refreshWorktrees(project.path);
-      }
-    }
-  }, [projects, app]);
+      .slice(0, 24)
+      .filter((project) => !useStore.getState().worktrees[project.path]);
+    if (candidates.length === 0) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      const queue = [...candidates];
+      const runWorker = async () => {
+        while (!cancelled) {
+          const next = queue.shift();
+          if (!next) return;
+          if (!useStore.getState().worktrees[next.path]) {
+            await actions.refreshWorktrees(next.path);
+          }
+        }
+      };
+      const concurrency = Math.min(2, queue.length);
+      for (let i = 0; i < concurrency; i++) void runWorker();
+    }, 350);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [projects, app, threadsLoaded]);
 
   const groups = useMemo(() => {
     const all = Object.values(threads)

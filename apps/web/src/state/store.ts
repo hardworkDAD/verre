@@ -823,7 +823,10 @@ async function loadLists() {
     await prefsLoading;
   }
   if (get().connection !== "open") return false;
-  await Promise.all([meta, loadThreads()]);
+  const threadsReady = loadThreads().then(() => {
+    markInitialListsSettled();
+  });
+  await Promise.all([meta, threadsReady]);
   return true;
 }
 

@@ -1204,7 +1204,8 @@ impl Core {
                 .project_refresh_requested
                 .swap(false, std::sync::atomic::Ordering::AcqRel)
             {
-                self.publish_projects();
+                let core = self.clone();
+                let _ = tokio::task::spawn_blocking(move || core.publish_projects()).await;
             }
         }
     }

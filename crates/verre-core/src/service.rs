@@ -2316,6 +2316,73 @@ pub(crate) fn summary(agent_id: &str, record: SessionRecord) -> ThreadSummary {
     }
 }
 
+fn is_windows_unc_path(path: &str) -> bool {
+    path.starts_with(r"\\") && !path.starts_with(r"\\?\") && !path.starts_with(r"\\.\")
+        || path.starts_with(r"\\?\UNC\")
+}
+
+#[cfg(windows)]
+fn project_dir_exists(path: &str) -> bool {
+    use std::sync::{mpsc, LazyLock, Mutex as StdMutex};
+    use std::time::Instant;
+
+    if !is_windows_unc_path(path) {
+        return Path::new(path).is_dir();
+    }
+    const UNC_CACHE_TTL: Duration = Duration::from_secs(30);
+    const UNC_PROBE_TIMEOUT: Duration = Duration::from_millis(150);
+
+    enum ProbeState {
+        Probing,
+        Ready { exists: bool, checked_at: Instant },
+    }
+
+    static UNC_CACHE: LazyLock<StdMutex<HashMap<String, ProbeState>>> =
+        LazyLock::new(|| StdMutex::new(HashMap::new()));
+
+    let key = path.to_ascii_lowercase();
+    {
+        let mut cache = UNC_CACHE.lock().unwrap();
+        match cache.get(&key) {
+            Some(ProbeState::Ready { exists, checked_at })
+                if checked_at.elapsed() < UNC_CACHE_TTL =>
+            {
+                return *exists;
+            }
+            Some(ProbeState::Probing) => return false,
+            _ => {
+                if cache.len() >= 128 {
+                    cache.retain(|_, entry| {
+                        matches!(entry, ProbeState::Probing)
+                            || matches!(entry, ProbeState::Ready { checked_at, .. } if checked_at.elapsed() < UNC_CACHE_TTL)
+                    });
+                }
+                cache.insert(key.clone(), ProbeState::Probing);
+            }
+        }
+    }
+
+    let owned = path.to_owned();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let exists = Path::new(&owned).is_dir();
+        UNC_CACHE.lock().unwrap().insert(
+            key,
+            ProbeState::Ready {
+                exists,
+                checked_at: Instant::now(),
+            },
+        );
+        let _ = tx.send(exists);
+    });
+    rx.recv_timeout(UNC_PROBE_TIMEOUT).unwrap_or(false)
+}
+
+#[cfg(not(windows))]
+fn project_dir_exists(path: &str) -> bool {
+    Path::new(path).is_dir()
+}
+
 fn project_at(path: String) -> Project {
     let folder = Path::new(&path);
     Project {
@@ -2323,7 +2390,7 @@ fn project_at(path: String) -> Project {
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.clone()),
-        exists: folder.is_dir(),
+        exists: project_dir_exists(&path),
         path,
         pinned: false,
         hidden: false,
@@ -2423,6 +2490,18 @@ fn normalize_agent_options(agent_id: &str, options: &mut [verre_proto::ConfigOpt
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn windows_unc_path_detection_distinguishes_network_and_local_paths() {
+        assert!(is_windows_unc_path(
+            r"\\wsl.localhost\Ubuntu-20.04\home\jason\ws"
+        ));
+        assert!(is_windows_unc_path(r"\\server\share\repo"));
+        assert!(is_windows_unc_path(r"\\?\UNC\server\share\repo"));
+        assert!(!is_windows_unc_path(r"C:\Users\admin\repo"));
+        assert!(!is_windows_unc_path(r"\\?\D:\chat\verre"));
+        assert!(!is_windows_unc_path("/home/user/repo"));
+    }
 
     #[test]
     fn data_dir_matches_quick_chat_folders_when_reached_through_a_link() {
